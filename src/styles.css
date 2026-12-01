@@ -350,7 +350,7 @@ button, input, select { font: inherit; color: inherit; }
 .banner.error { border-color: var(--fail); color: var(--fail); }
 .banner.warning { border-color: var(--run); color: var(--ink); }
 .banner.warning strong { color: var(--run); }
-.banner-list { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); }
+.banner-list { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); max-height: 160px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 
 .legend {
   position: absolute;
@@ -710,6 +710,9 @@ button, input, select { font: inherit; color: inherit; }
 .nodes-table tbody tr:hover { background: color-mix(in srgb, var(--paper) 65%, var(--surface)); }
 .nodes-table tbody tr.selected { background: var(--teal-wash); }
 .nodes-table tbody tr.selected:hover { background: color-mix(in srgb, var(--teal-wash) 70%, var(--paper)); }
+.nodes-table tbody tr.skipped { background: color-mix(in srgb, var(--run) 5%, var(--surface)); }
+.nodes-table tbody tr.skipped:hover { background: color-mix(in srgb, var(--run) 9%, var(--surface)); }
+.skipped-badge { display: inline-block; padding: 1px 7px; border: 1px dashed var(--run); border-radius: 10px; color: var(--run); font-size: 10.5px; font-weight: 500; line-height: 1.5; white-space: nowrap; vertical-align: 1px; }
 .name-cell { font-size: 12.5px; }
 .type-label { display: flex; flex-direction: column; }
 .type-label-name { font-size: 0.85em; }

@@ -8,7 +8,7 @@
 // rendering.
 // ---------------------------------------------------------------------------
 import { schema as s } from '../shared/schema.ts';
-import type { ColumnEdge, Crud, DatasetField, DatasetNode, Graph, LineageEdge, LineageNode } from '../shared/types.ts';
+import type { ColumnEdge, Crud, DatasetField, DatasetNode, Graph, LineageEdge, LineageNode, SkippedNode } from '../shared/types.ts';
 
 export interface NameRow {
   namespace: string | null;
@@ -136,6 +136,32 @@ export function assembleGraph(rows: GraphRows): Graph {
   };
 
   const nodes = new Map<string, LineageNode>();
+  // Placeholders for job/dataset rows that were dropped. They are not part of
+  // the graph, but the table view lists them so the bad rows are not invisible.
+  const skippedNodes = new Map<string, SkippedNode>();
+  const addSkippedNode = (
+    type: SkippedNode['type'],
+    namespace: string | null,
+    name: string | null,
+    title: string | null,
+    description: string | null,
+    archetype: string | null,
+    missing: string[],
+  ) => {
+    // Normalize unusable identifiers so blank and whitespace-only values render
+    // the same way and identical placeholders collapse into one row.
+    const record = {
+      type,
+      namespace: isIdentifier(namespace) ? namespace : null,
+      name: isIdentifier(name) ? name : null,
+      title,
+      description,
+      archetype,
+      missing,
+    };
+    const key = JSON.stringify(record);
+    if (!skippedNodes.has(key)) skippedNodes.set(key, { id: `skipped:${key}`, ...record });
+  };
   const addJob = (
     source: string,
     namespace: string | null,
@@ -146,7 +172,9 @@ export function assembleGraph(rows: GraphRows): Graph {
     origin?: SkipOrigin,
   ): string | null => {
     if (!isIdentifier(namespace) || !isIdentifier(name)) {
-      skip(source, origin?.row ?? {}, missingIdentifiers(namespace, name, origin));
+      const missing = missingIdentifiers(namespace, name, origin);
+      skip(source, origin?.row ?? {}, missing);
+      addSkippedNode('job', namespace, name, title, description, archetype, missing);
       return null;
     }
     const id = jobId(namespace, name);
@@ -163,7 +191,9 @@ export function assembleGraph(rows: GraphRows): Graph {
     origin?: SkipOrigin,
   ): DatasetNode | null => {
     if (!isIdentifier(namespace) || !isIdentifier(name)) {
-      skip(source, origin?.row ?? {}, missingIdentifiers(namespace, name, origin));
+      const missing = missingIdentifiers(namespace, name, origin);
+      skip(source, origin?.row ?? {}, missing);
+      addSkippedNode('dataset', namespace, name, title, description, archetype, missing);
       return null;
     }
     const id = datasetId(namespace, name);
@@ -345,5 +375,11 @@ export function assembleGraph(rows: GraphRows): Graph {
     ),
   ];
 
-  return { nodes: [...nodes.values()], edges: [...edges.values()], columnEdges: [...columnEdges.values()], warnings };
+  return {
+    nodes: [...nodes.values()],
+    edges: [...edges.values()],
+    columnEdges: [...columnEdges.values()],
+    skippedNodes: [...skippedNodes.values()],
+    warnings,
+  };
 }

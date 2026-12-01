@@ -29,6 +29,24 @@ export type DatasetNode = {
 
 export type LineageNode = JobNode | DatasetNode;
 
+/**
+ * A job or dataset row that could not become a node because an identifier was
+ * missing. These are listed in the table view so the bad rows are visible, but
+ * they have no place in the graph and therefore cannot be browsed or pinned.
+ */
+export type SkippedNode = {
+  id: string;
+  type: 'job' | 'dataset';
+  /** Present only when the row had a usable value for that identifier. */
+  namespace: string | null;
+  name: string | null;
+  title: string | null;
+  description: string | null;
+  archetype: string | null;
+  /** Identifiers that were missing, using the column names from the schema. */
+  missing: string[];
+};
+
 /** Create/update/delete marker for a job's output dataset (job_output.crud). */
 export type Crud = 'C' | 'U' | 'D';
 
@@ -64,6 +82,8 @@ export type Graph = {
   nodes: LineageNode[];
   edges: LineageEdge[];
   columnEdges: ColumnEdge[];
+  /** Job and dataset rows dropped for a missing identifier, shown in the table view only. */
+  skippedNodes: SkippedNode[];
   /** Data-quality problems found while the graph was assembled, in display order. */
   warnings: string[];
 };

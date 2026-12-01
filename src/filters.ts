@@ -1,4 +1,18 @@
-import type { LineageNode } from '../shared/types.ts';
+import type { DatasetField } from '../shared/types.ts';
+
+/**
+ * The node attributes the filters read. Skipped nodes satisfy this shape too,
+ * with null identifiers, so the table applies one filter pipeline to both.
+ */
+export type FilterableNode = {
+  type: 'job' | 'dataset';
+  namespace: string | null;
+  name: string | null;
+  title: string | null;
+  description: string | null;
+  archetype: string | null;
+  fields?: DatasetField[];
+};
 
 /** Node attributes that can be matched by a per-namespace filter. */
 export type FilterField = 'name' | 'type' | 'archetype' | 'title' | 'description' | 'column';
@@ -169,10 +183,10 @@ export function parseFilterGroups(raw: unknown): NamespaceFilterGroup[] {
 const normalize = (value: string) => value.toLowerCase();
 
 /** Values a node exposes for a field; datasets have one value per column. */
-export function filterValues(node: LineageNode, field: FilterField): string[] {
+export function filterValues(node: FilterableNode, field: FilterField): string[] {
   switch (field) {
     case 'name':
-      return [node.name];
+      return [node.name ?? ''];
     case 'type':
       return [node.type];
     case 'archetype':
@@ -182,7 +196,7 @@ export function filterValues(node: LineageNode, field: FilterField): string[] {
     case 'description':
       return [node.description ?? ''];
     case 'column':
-      return node.type === 'dataset' ? node.fields.map((field) => field.name) : [];
+      return node.type === 'dataset' ? (node.fields ?? []).map((field) => field.name) : [];
   }
 }
 
@@ -223,7 +237,7 @@ function matchPositive(value: string, filter: NodeFilter): boolean {
   }
 }
 
-export function nodeMatchesFilter(node: LineageNode, filter: NodeFilter): boolean {
+export function nodeMatchesFilter(node: FilterableNode, filter: NodeFilter): boolean {
   const values = filterValues(node, filter.field);
   switch (filter.operator) {
     case 'isEmpty':
@@ -239,7 +253,7 @@ export function nodeMatchesFilter(node: LineageNode, filter: NodeFilter): boolea
   }
 }
 
-export function namespaceMatchesFilters(node: LineageNode, group: NamespaceFilterGroup): boolean {
+export function namespaceMatchesFilters(node: FilterableNode, group: NamespaceFilterGroup): boolean {
   return group.filters.every((filter) => nodeMatchesFilter(node, filter));
 }
 
@@ -248,7 +262,7 @@ export function namespaceMatchesFilters(node: LineageNode, group: NamespaceFilte
  * target the same namespace (only possible from hand-written URLs), all of
  * them must match.
  */
-export function nodeMatchesFilters(node: LineageNode, groups: FilterGroups): boolean {
+export function nodeMatchesFilters(node: FilterableNode, groups: FilterGroups): boolean {
   return groupsOrEmpty(groups)
     .filter((group) => group.namespace === node.namespace)
     .every((group) =>

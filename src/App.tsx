@@ -266,7 +266,7 @@ function Explorer() {
   );
 
   const scoped = useMemo<Graph>(() => {
-    if (!graph) return { nodes: [], edges: [], columnEdges: [], warnings: [] };
+    if (!graph) return { nodes: [], edges: [], columnEdges: [], skippedNodes: [], warnings: [] };
     if (namespaces.length === 0 && !hasActiveFilters(filters)) return graph;
     const wanted = new Set(namespaces);
     const nodes = graph.nodes.filter(
@@ -277,6 +277,7 @@ function Explorer() {
       nodes,
       edges: graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
       columnEdges: graph.columnEdges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+      skippedNodes: graph.skippedNodes,
       warnings: graph.warnings,
     };
   }, [graph, namespaces, filters]);

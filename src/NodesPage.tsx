@@ -6,7 +6,7 @@ import { Field } from '@base-ui-components/react/field';
 import { Input } from '@base-ui-components/react/input';
 import { Tabs } from '@base-ui-components/react/tabs';
 import { ArrowRight, Check, ChevronDown, ListFilter, Pin, Plus, Trash2, X } from 'lucide-react';
-import type { LineageNode } from '../shared/types.ts';
+import type { LineageNode, SkippedNode } from '../shared/types.ts';
 import {
   FILTER_FIELD_OPTIONS,
   FILTER_OPERATOR_OPTIONS,
@@ -281,6 +281,10 @@ const typeLabel = (n: LineageNode) => (
   </span>
 );
 
+/** Why a skipped row could not become a node, used for the row's tooltip. */
+const skippedReason = (n: SkippedNode) =>
+  `Missing ${n.missing.map((key) => `"${key}"`).join(', ')}, so this row is not in the graph`;
+
 export default function NodesPage() {
   const { q, type, archetype, filterSet } = useSearch({ from: '/nodes' });
   const navigate = useNavigate({ from: '/nodes' });
@@ -342,7 +346,15 @@ export default function NodesPage() {
   }, [filterSet, loadedSetId, filters, namespaces, update]);
 
   const availableNamespaces = useMemo(
-    () => (graph ? [...new Set(graph.nodes.map((n) => n.namespace))].sort() : []),
+    () =>
+      graph
+        ? [
+            ...new Set([
+              ...graph.nodes.map((n) => n.namespace),
+              ...graph.skippedNodes.map((n) => n.namespace).filter((ns): ns is string => ns !== null),
+            ]),
+          ].sort()
+        : [],
     [graph],
   );
   const namespaceOptions = useMemo(
@@ -353,7 +365,13 @@ export default function NodesPage() {
   const archetypes = useMemo(
     () =>
       graph
-        ? [...new Set(graph.nodes.map((n) => n.archetype).filter((a): a is string => a != null))].sort()
+        ? [
+            ...new Set(
+              [...graph.nodes, ...graph.skippedNodes]
+                .map((n) => n.archetype)
+                .filter((a): a is string => a != null),
+            ),
+          ].sort()
         : [],
     [graph],
   );
@@ -380,6 +398,25 @@ export default function NodesPage() {
           (a.name ?? '').localeCompare(b.name ?? '') ||
           (a.namespace ?? '').localeCompare(b.namespace ?? ''),
       );
+  }, [graph, q, type, archetype, namespaces, focusedNamespace, filters]);
+
+  // Rows the assembler dropped for a missing identifier. They run through the
+  // same filters as real nodes, but never take part in selection or pinning.
+  const skippedNodes = useMemo(() => {
+    if (!graph) return [];
+    const term = q.trim().toLowerCase();
+    return graph.skippedNodes
+      .filter((n) => namespaces.length === 0 || (n.namespace !== null && namespaces.includes(n.namespace)))
+      .filter((n) => focusedNamespace === null || n.namespace === focusedNamespace)
+      .filter((n) => type === 'all' || n.type === type)
+      .filter((n) => archetype === 'all' || n.archetype === archetype)
+      .filter((n) => nodeMatchesFilters(n, filters))
+      .filter((n) => {
+        if (!term) return true;
+        return [n.name ?? '', n.namespace ?? '', n.title ?? '', n.description ?? '', n.archetype ?? ''].some(
+          (v) => v.toLowerCase().includes(term),
+        );
+      });
   }, [graph, q, type, archetype, namespaces, focusedNamespace, filters]);
 
   const hasFilters =
@@ -487,7 +524,9 @@ export default function NodesPage() {
         <>
           <div className="nodes-toolbar">
             <p className="muted nodes-status">
-              {nodes.length} of {graph.nodes.length} nodes
+              {nodes.length + skippedNodes.length} of{' '}
+              {graph.nodes.length + graph.skippedNodes.length} nodes
+              {skippedNodes.length > 0 && ` · ${skippedNodes.length} skipped`}
               {selectedNodes.length > 0 && ` · ${selectedNodes.length} selected`}
             </p>
             <div className="selection-actions">
@@ -579,9 +618,62 @@ export default function NodesPage() {
                     </td>
                   </tr>
                 ))}
+                {skippedNodes.map((n) => (
+                  <tr key={n.id} className="skipped" title={skippedReason(n)}>
+                    <td>
+                      <span className={`kind kind-${n.type}`}>{n.type}</span>{' '}
+                      <span className="skipped-badge">skipped</span>
+                    </td>
+                    <td className="mono name-cell" title={n.title ?? n.name ?? undefined}>
+                      {n.name ? (
+                        <span className="type-label">
+                          {n.title && n.title !== n.name ? (
+                            <>
+                              <span>{n.title}</span>
+                              <span className="mono muted type-label-name">{n.name}</span>
+                            </>
+                          ) : (
+                            <span className="mono">{n.name}</span>
+                          )}
+                        </span>
+                      ) : n.title ? (
+                        <span className="type-label">
+                          <span>{n.title}</span>
+                          <span className="mono muted type-label-name">—</span>
+                        </span>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                    <td className="mono muted">{n.namespace ?? '—'}</td>
+                    <td>
+                      {n.archetype ? (
+                        <span className="archetype-badge static">{n.archetype}</span>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                    <td className="desc-cell">
+                      {n.description ?? <span className="muted">—</span>}
+                    </td>
+                    <td className="actions-cell">
+                      <Button
+                        className="btn small"
+                        type="button"
+                        disabled
+                        title={skippedReason(n)}
+                      >
+                        Graph
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
-            {nodes.length === 0 && <p className="muted empty">No nodes match these filters.</p>}
+            {nodes.length + skippedNodes.length === 0 && (
+              <p className="muted empty">No nodes match these filters.</p>
+            )}
           </div>
         </>
       )}

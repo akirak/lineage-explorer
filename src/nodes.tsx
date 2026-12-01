@@ -15,6 +15,8 @@ export type TableData = DatasetData &
   Highlight & {
     /** Highlight role per field name; missing means 'none'. */
     fieldRoles: Record<string, Role>;
+    /** Pinned state per field name. */
+    fieldPinned: Record<string, boolean>;
   };
 
 export type DatasetFlowNode = Node<DatasetData & Highlight, 'dataset'>;
@@ -100,11 +102,12 @@ export function TableNode({ id, data }: NodeProps<TableFlowNode>) {
         {data.fields.length === 0 && <li className="table-field empty">No column metadata</li>}
         {data.fields.map((f) => {
           const role = data.fieldRoles[f.name] ?? 'none';
+          const pinned = data.fieldPinned[f.name] === true;
           const title = `${f.name}${f.required ? ' (required)' : ''}`;
           return (
             <li
               key={f.name}
-              className={`table-field field-${role}`}
+              className={`table-field field-${role}${pinned ? ' field-pinned' : ''}`}
               data-field={f.name}
               title={f.description ? `${title}: ${f.description}` : title}
             >
@@ -119,6 +122,12 @@ export function TableNode({ id, data }: NodeProps<TableFlowNode>) {
                 )}
               </span>
               {f.type && <span className="field-type">{f.type}</span>}
+              {pinned && (
+                <span className="field-pin" title="Pinned">
+                  <Pin size={10} aria-hidden="true" />
+                  <span className="sr-only">Pinned</span>
+                </span>
+              )}
               <Handle id={outHandle(f.name)} type="source" position={Position.Right} style={handleStyle} />
             </li>
           );

@@ -5,7 +5,7 @@ An interactive web application for exploring [OpenLineage] metadata stored in [D
 ## Features
 
 - **Table & Column Lineage**: Switch seamlessly between high-level dataset/job flows and fine-grained column-to-column transformations.
-- **Interactive Graph Exploration**: Click any node or column to highlight its upstream (blue) and downstream (copper) lineage, isolate connected subgraphs, or pin a node to filter by hop count (`1–4` or `all`) and direction (`upstream` / `downstream`).
+- **Interactive Graph Exploration**: Click any node or column to highlight its upstream (blue) and downstream (copper) lineage, isolate connected subgraphs, or pin a node or column to filter by hop count (`1–4` or `all`) and direction (`upstream` / `downstream`).
 - **Views & CRUD Indicators**: Visualize database views as direct dataset-to-dataset edges and color-code job outputs by operation (`Create`, `Update`, `Delete`).
 - **Searchable Node Catalog (`/nodes`)**: Browse and filter all jobs and datasets by keyword, namespace, type, or archetype, select several rows with Ctrl-click (⌘-click), and open them all pinned in the graph. Per-namespace query filters narrow each namespace independently and carry over to the graph; named filter sets are persisted in the browser's local storage.
 - **Shareable URL State**: View state, selections, pins, and the active filter set ID are stored in the URL query string. Filter definitions stay in local storage and are referenced by ID.
@@ -51,9 +51,9 @@ When `pnpm dev` starts, the `rebuild-db` Vite plugin:
   - In **Column mode**, solid edges represent `DIRECT` transformations (identity, expressions, aggregations) and dashed edges represent `INDIRECT` transformations (joins, filters, groupings).
 - **Isolating a Subgraph**: Enable **Show only this lineage** in the details panel to hide unrelated nodes and re-layout the graph. In column mode unrelated datasets are hidden, but every visible dataset keeps all of its columns on screen.
 - **Column Mode Schemas**: Column mode draws each visible dataset as a table with its full column list, so edges land on real schema columns even when the rest of the schema is off the lineage.
-- **Pinning & Hop Filtering**: Click **Pin** in the details panel to add the selected node to a pinned card in the viewport while you pan, zoom, or inspect other nodes. Ctrl-click (or ⌘-click) any node to pin or unpin it directly; the card lists every pinned node and filters to the union of their lineages:
-  - Click **Bring into view** next to a pinned node to re-select and center it (automatically adding its namespace to the active filter if hidden).
-  - Expand the pinned card to restrict the visible graph by **Degree** (`1` to `4` hops, or `All`) and **Show** direction (**All**, **Upstream** only, or **Downstream** only) in both table and column modes. The controls apply to every pinned node.
+- **Pinning & Hop Filtering**: Click **Pin** in the details panel to add the selected node or column to a pinned card in the viewport while you pan, zoom, or inspect other items. Ctrl-click (or ⌘-click) any node to pin or unpin it directly; in column mode, Ctrl-click a column row to pin that column instead of its dataset, or the dataset header to pin the dataset. The card lists every pinned item and filters to the union of their lineages:
+  - Click **Bring into view** next to a pinned item to re-select and center it (automatically adding its namespace to the active filter if hidden).
+  - Expand the pinned card to restrict the visible graph by **Degree** (`1` to `4` hops, or `All`) and **Show** direction (**All**, **Upstream** only, or **Downstream** only) in both table and column modes. The controls apply to every pinned item. A pinned column filters its own lineage; in table mode it stands in for its dataset.
 - **Searching & Filtering**: Search by job, dataset, namespace, or column name; filter the graph to one or more namespaces; or click **Refresh the database** in the header to re-run queries against the database. Per-namespace query filters created in the Nodes view are applied here automatically; the toolbar chip shows how many are active and links back to the editor.
 - **Side Details Panel**: Displays descriptions, archetypes, a job's inputs and outputs, a dataset's producers, consumers, views, and schema fields, or a column's upstream/downstream transformations and producing jobs.
 
@@ -78,9 +78,9 @@ All view state is synchronized with the URL (default values are omitted for clea
 |---|---|---|---|
 | `mode` | `table` \| `column` | `table` | Active lineage view mode |
 | `selected` | Node or column ID | `""` | Currently selected job, dataset, or column |
-| `pinned` | JSON array of node IDs | `[]` | Jobs or datasets pinned to the viewport |
-| `degree` | `1` \| `2` \| `3` \| `4` \| `all` | `all` | Max upstream/downstream hops around each pinned node |
-| `direction` | `all` \| `upstream` \| `downstream` | `all` | Restrict lineage around the pinned nodes by direction |
+| `pinned` | JSON array of node or column IDs | `[]` | Jobs, datasets, or columns pinned to the viewport |
+| `degree` | `1` \| `2` \| `3` \| `4` \| `all` | `all` | Max upstream/downstream hops around each pinned item |
+| `direction` | `all` \| `upstream` \| `downstream` | `all` | Restrict lineage around the pinned items by direction |
 | `isolate` | `true` \| `false` | `false` | Hide nodes outside the selected item's lineage; column mode keeps all columns of each visible dataset |
 | `filterSet` | saved filter set ID | `""` | ID of the local filter set that supplies the namespaces and filters |
 

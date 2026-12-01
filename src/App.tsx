@@ -152,6 +152,10 @@ type Selection =
   | { kind: 'node'; node: LineageNode }
   | { kind: 'column'; dataset: DatasetNode; field: DatasetField };
 
+type PinnedItem =
+  | { kind: 'node'; key: string; node: LineageNode }
+  | { kind: 'column'; key: string; dataset: DatasetNode; field: DatasetField };
+
 function edgeStyle(
   active: boolean,
   hasSelection: boolean,
@@ -292,14 +296,35 @@ function Explorer() {
   const nodeById = useMemo(() => new Map(scoped.nodes.map((n) => [n.id, n])), [scoped]);
   const datasets = useMemo(() => scoped.nodes.filter((n): n is DatasetNode => n.type === 'dataset'), [scoped]);
 
-  // The pinned card is independent of the namespace filter, so look the nodes
-  // up in the full graph and let the card reveal one if it is currently hidden.
-  const pinnedNodes = useMemo(() => {
+  // A pin is either a node id or a column key. The pinned card is independent
+  // of the namespace filter, so look items up in the full graph and let the
+  // card reveal one if it is currently hidden.
+  const pinnedItems = useMemo<PinnedItem[]>(() => {
     if (!graph || pinned.length === 0) return [];
     const byId = new Map(graph.nodes.map((n) => [n.id, n]));
-    return pinned.map((id) => byId.get(id)).filter((n): n is LineageNode => n != null);
+    return pinned.flatMap<PinnedItem>((key) => {
+      const col = splitColKey(key);
+      if (col) {
+        const dataset = byId.get(col.datasetId);
+        if (dataset?.type !== 'dataset') return [];
+        const field = dataset.fields.find((f) => f.name === col.field);
+        return field ? [{ kind: 'column' as const, key, dataset, field }] : [];
+      }
+      const node = byId.get(key);
+      return node ? [{ kind: 'node' as const, key, node }] : [];
+    });
   }, [pinned, graph]);
   const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
+  const pinnedColumns = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const item of pinnedItems) {
+      if (item.kind !== 'column') continue;
+      const fields = map.get(item.dataset.id) ?? new Set<string>();
+      fields.add(item.field.name);
+      map.set(item.dataset.id, fields);
+    }
+    return map;
+  }, [pinnedItems]);
 
   // ---- Table lineage -------------------------------------------------------
 
@@ -364,10 +389,18 @@ function Explorer() {
 
   const lineage = useMemo(() => new Set([...seeds, ...upstream, ...downstream]), [seeds, upstream, downstream]);
 
-  // The degree filter is measured from every pinned node, not the current selection.
+  // The degree filter is measured from every pinned item, not the current selection.
   const pinnedGroups = useMemo<{ node: LineageNode; seeds: string[] }[]>(() => {
-    if (!graph || pinnedNodes.length === 0) return [];
-    return pinnedNodes.flatMap((node) => {
+    if (pinnedItems.length === 0) return [];
+    return pinnedItems.flatMap((item) => {
+      if (item.kind === 'column') {
+        const node = nodeById.get(item.dataset.id);
+        if (!node) return [];
+        // In table mode a column pin filters from its dataset, since columns
+        // only exist as graph nodes in column mode.
+        return [{ node, seeds: mode === 'table' ? [node.id] : [item.key] }];
+      }
+      const node = item.node;
       if (!nodeById.has(node.id)) return [];
       if (mode === 'table') return [{ node, seeds: [node.id] }];
       if (node.type === 'dataset') {
@@ -397,7 +430,7 @@ function Explorer() {
           .flatMap((d) => d.fields.map((f) => colKey(d.id, f.name))),
       }];
     });
-  }, [graph, pinnedNodes, nodeById, mode, scoped.columnEdges, tableAdj, datasets]);
+  }, [pinnedItems, nodeById, mode, scoped.columnEdges, tableAdj, datasets]);
 
   const pinnedSeeds = useMemo(
     () => [...new Set(pinnedGroups.flatMap((group) => group.seeds))],
@@ -445,8 +478,13 @@ function Explorer() {
   const visibleLineage = isolating ? lineage : pinnedLineage;
   const visibleDatasetIds = useMemo(() => {
     if (isolating) return new Set(selectedDatasetId ? [selectedDatasetId] : []);
-    return new Set(pinnedNodes.filter((n) => n.type === 'dataset').map((n) => n.id));
-  }, [isolating, selectedDatasetId, pinnedNodes]);
+    const ids = new Set<string>();
+    for (const item of pinnedItems) {
+      if (item.kind === 'column') ids.add(item.dataset.id);
+      else if (item.node.type === 'dataset') ids.add(item.node.id);
+    }
+    return ids;
+  }, [isolating, selectedDatasetId, pinnedItems]);
 
   const tableVisible = useMemo(() => {
     if (!filtering || !visibleLineage) return { nodes: scoped.nodes, edges: scoped.edges };
@@ -477,7 +515,7 @@ function Explorer() {
     }
     return layoutNodes(
       columnVisible.datasets.map(
-        (d) => ({ id: d.id, type: 'table', data: { ...d, fieldRoles: {} } }) as TableFlowNode,
+        (d) => ({ id: d.id, type: 'table', data: { ...d, fieldRoles: {}, fieldPinned: {} } }) as TableFlowNode,
       ),
       datasetLinks,
       (n) => ({ width: TABLE_W, height: tableHeight(n.data.fields.length) }),
@@ -513,18 +551,24 @@ function Explorer() {
         }
         const d = n.data as TableFlowNode['data'];
         const fieldRoles: Record<string, Role> = {};
+        const fieldPinned: Record<string, boolean> = {};
+        const pinnedFields = pinnedColumns.get(n.id);
         let up = false;
         let down = false;
         for (const f of d.fields) {
           const r = roleOf(colKey(n.id, f.name));
           fieldRoles[f.name] = r;
+          fieldPinned[f.name] = pinnedFields?.has(f.name) ?? false;
           up ||= r === 'up';
           down ||= r === 'down';
         }
         const role: Role = n.id === selectedDatasetId ? 'selected' : up ? 'up' : down ? 'down' : 'none';
-        return { ...n, data: { ...d, fieldRoles, role, dim: hasSelection && role === 'none', pinned: pinnedSet.has(n.id) } };
+        return {
+          ...n,
+          data: { ...d, fieldRoles, fieldPinned, role, dim: hasSelection && role === 'none', pinned: pinnedSet.has(n.id) },
+        };
       }),
-    [positioned, mode, roleOf, hasSelection, selectedDatasetId, pinnedSet],
+    [positioned, mode, roleOf, hasSelection, selectedDatasetId, pinnedSet, pinnedColumns],
   );
 
   const rfEdges = useMemo<Edge[]>(() => {
@@ -575,8 +619,13 @@ function Explorer() {
 
   const focusNode = (id: string) => {
     setQuery('');
-    const target = graph?.nodes.find((n) => n.id === id);
-    const nextMode: Mode = mode === 'column' && (target ? target.type === 'job' : id.startsWith('job:')) ? 'table' : mode;
+    const col = splitColKey(id);
+    const target = graph?.nodes.find((n) => n.id === (col?.datasetId ?? id));
+    const nextMode: Mode = col
+      ? 'column'
+      : mode === 'column' && (target ? target.type === 'job' : id.startsWith('job:'))
+        ? 'table'
+        : mode;
     // A node selected from search or the pinned card may have been hidden by
     // the namespace filter or the inherited query filters; reveal it too.
     const revealedNamespaces =
@@ -617,15 +666,17 @@ function Explorer() {
   );
 
   const onNodeClick = (event: MouseEvent, n: Node) => {
+    const field = (event.target as HTMLElement).closest('[data-field]')?.getAttribute('data-field');
+    const id = mode === 'column' && field != null ? colKey(n.id, field) : n.id;
     // Ctrl/Cmd-click toggles the pin without changing the selection, so several
-    // nodes can be pinned in a row.
+    // items can be pinned in a row. In column mode a field pins the column
+    // itself; the table header pins the dataset.
     if (event.ctrlKey || event.metaKey) {
       event.preventDefault();
-      togglePin(n.id);
+      togglePin(id);
       return;
     }
-    const field = (event.target as HTMLElement).closest('[data-field]')?.getAttribute('data-field');
-    select(mode === 'column' && field != null ? colKey(n.id, field) : n.id);
+    select(id);
   };
 
 
@@ -744,10 +795,10 @@ function Explorer() {
           >
             <Background gap={24} size={1} color="#d6dcdc" />
             <Controls showInteractive={false} showFitView={false} />
-            {pinnedNodes.length > 0 && (
+            {pinnedItems.length > 0 && (
               <Panel position="top-left" className="pinned-panel">
                 <PinnedPanel
-                  nodes={pinnedNodes}
+                  items={pinnedItems}
                   selectedId={selectedId}
                   degree={degree}
                   onDegreeChange={(next) => updateSearch({ degree: next })}
@@ -845,7 +896,7 @@ function NodeLink({ node, onSelect }: { node: LineageNode | undefined; onSelect:
 }
 
 function PinnedPanel({
-  nodes,
+  items,
   selectedId,
   degree,
   onDegreeChange,
@@ -854,7 +905,7 @@ function PinnedPanel({
   onReveal,
   onUnpin,
 }: {
-  nodes: LineageNode[];
+  items: PinnedItem[];
   selectedId: string | null;
   degree: LineageDegree;
   onDegreeChange: (degree: LineageDegree) => void;
@@ -881,12 +932,12 @@ function PinnedPanel({
     <div
       className={`pinned-card${collapsed ? ' collapsed' : ''}`}
       role="region"
-      aria-label={`Pinned nodes (${nodes.length})`}
+      aria-label={`Pinned items (${items.length})`}
     >
       <div className="pinned-head">
         <span className="pinned-label">
           <Pin size={13} aria-hidden="true" />
-          Pinned{nodes.length > 1 ? ` (${nodes.length})` : ''}
+          Pinned{items.length > 1 ? ` (${items.length})` : ''}
         </span>
         <div className="pinned-head-actions">
           <Button
@@ -901,11 +952,58 @@ function PinnedPanel({
         </div>
       </div>
       <ul className="pinned-list">
-        {nodes.map((node) => {
+        {items.map((item) => {
+          if (item.kind === 'column') {
+            const { dataset, field } = item;
+            const revealLabel = selectedId === item.key ? 'Center in graph' : 'Bring into view';
+            return (
+              <li key={item.key} className="pinned-item">
+                <div className="pinned-item-main">
+                  {!collapsed && (
+                    <div className="pinned-badges">
+                      <span className="kind kind-column">column</span>
+                      {field.type && <span className="mono muted small">{field.type}</span>}
+                    </div>
+                  )}
+                  <div className="pinned-name mono" title={field.name}>
+                    {field.name}
+                  </div>
+                  {!collapsed && (
+                    <div className="pinned-sub mono muted small" title={dataset.name}>
+                      {dataset.title && dataset.title !== dataset.name
+                        ? `${dataset.title} · ${dataset.name}`
+                        : dataset.name}
+                    </div>
+                  )}
+                  {!collapsed && <div className="pinned-sub muted small">{dataset.namespace}</div>}
+                  {!collapsed && field.description && <p className="pinned-desc">{field.description}</p>}
+                </div>
+                <div className="pinned-item-actions">
+                  <Button
+                    className="icon-btn"
+                    onClick={() => onReveal(item.key)}
+                    aria-label={`${revealLabel}: ${dataset.name}.${field.name}`}
+                    title={revealLabel}
+                  >
+                    <LocateFixed size={15} aria-hidden="true" />
+                  </Button>
+                  <Button
+                    className="icon-btn"
+                    onClick={() => onUnpin(item.key)}
+                    aria-label={`Unpin ${dataset.name}.${field.name}`}
+                    title="Unpin column"
+                  >
+                    <PinOff size={15} aria-hidden="true" />
+                  </Button>
+                </div>
+              </li>
+            );
+          }
+          const node = item.node;
           const title = node.title ?? node.name;
-          const revealLabel = selectedId === node.id ? 'Center in graph' : 'Bring into view';
+          const revealLabel = selectedId === item.key ? 'Center in graph' : 'Bring into view';
           return (
-            <li key={node.id} className="pinned-item">
+            <li key={item.key} className="pinned-item">
               <div className="pinned-item-main">
                 {!collapsed && (
                   <div className="pinned-badges">
@@ -925,7 +1023,7 @@ function PinnedPanel({
               <div className="pinned-item-actions">
                 <Button
                   className="icon-btn"
-                  onClick={() => onReveal(node.id)}
+                  onClick={() => onReveal(item.key)}
                   aria-label={`${revealLabel}: ${title}`}
                   title={revealLabel}
                 >
@@ -933,7 +1031,7 @@ function PinnedPanel({
                 </Button>
                 <Button
                   className="icon-btn"
-                  onClick={() => onUnpin(node.id)}
+                  onClick={() => onUnpin(item.key)}
                   aria-label={`Unpin ${title}`}
                   title="Unpin node"
                 >
@@ -957,7 +1055,7 @@ function PinnedPanel({
                 <Select.Trigger
                   className="select-trigger compact"
                   aria-labelledby={degreeLabelId}
-                  title="Number of hops shown around each pinned node"
+                  title="Number of hops shown around each pinned item"
                 >
                   <Select.Value />
                   <Select.Icon className="select-icon">
@@ -999,7 +1097,7 @@ function PinnedPanel({
             <span>Show</span>
             <ToggleGroup
               className="segmented compact"
-              aria-label="Direction from the pinned nodes"
+              aria-label="Direction from the pinned items"
               value={[direction]}
               onValueChange={(values) => {
                 const next = values[0] as LineageDirection | undefined;
@@ -1038,24 +1136,24 @@ function Details(props: DetailsProps) {
   const kind = isColumn ? 'column' : selection.node.type;
   const heading = isColumn ? selection.field.name : selection.node.title ?? selection.node.name;
   const unit = mode === 'column' ? ' columns' : '';
-  const isPinned = !isColumn && pinnedIds.includes(selection.node.id);
+  const pinId = isColumn ? colKey(selection.dataset.id, selection.field.name) : selection.node.id;
+  const isPinned = pinnedIds.includes(pinId);
+  const pinLabel = isColumn ? 'column' : 'node';
 
   return (
     <div className="details">
       <div className="details-head">
         <span className={`kind kind-${kind}`}>{kind}</span>
         <div className="details-head-actions">
-          {!isColumn && (
-            <Toggle
-              className="btn small pin-toggle"
-              pressed={isPinned}
-              onPressedChange={() => onTogglePin(selection.node.id)}
-              aria-label={isPinned ? 'Unpin node' : 'Pin node to the viewport'}
-              title={isPinned ? 'Unpin this node from the viewport' : 'Pin this node to the viewport'}
-            >
-              <Pin size={15} aria-hidden="true" />
-            </Toggle>
-          )}
+          <Toggle
+            className="btn small pin-toggle"
+            pressed={isPinned}
+            onPressedChange={() => onTogglePin(pinId)}
+            aria-label={isPinned ? `Unpin ${pinLabel}` : `Pin ${pinLabel} to the viewport`}
+            title={isPinned ? `Unpin this ${pinLabel} from the viewport` : `Pin this ${pinLabel} to the viewport`}
+          >
+            <Pin size={15} aria-hidden="true" />
+          </Toggle>
           {!isColumn && selection.node.archetype && (
             <span className="archetype-badge static">{selection.node.archetype}</span>
           )}

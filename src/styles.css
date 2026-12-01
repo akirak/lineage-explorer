@@ -539,7 +539,11 @@ button, input, select { font: inherit; color: inherit; }
 .field-name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-required { flex: none; color: var(--fail); font-weight: 700; line-height: 1; }
 .field-type { flex: none; font-family: var(--mono); font-size: 10.5px; color: var(--ink-2); }
+.field-pin { flex: none; display: inline-flex; align-items: center; color: var(--teal); }
+.table-field.field-pinned .field-name { color: var(--teal); font-weight: 600; }
 .table-field.field-selected { background: var(--ink); color: #fff; }
+.table-field.field-pinned.field-selected .field-name { color: #fff; }
+.table-field.field-selected .field-pin { color: #fff; }
 .table-field.field-selected .field-type { color: #d6dcdc; }
 .table-field.field-selected .field-required { color: #ffb4a9; }
 .table-field.field-up { background: #e6eaf5; box-shadow: inset 3px 0 0 var(--up); }

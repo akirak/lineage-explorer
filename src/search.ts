@@ -17,7 +17,7 @@ export type ExplorerSearch = {
   direction: LineageDirection;
   /** Selected node id, or a column key (`<datasetId>\u0001<field>`); empty when nothing is selected. */
   selected: string;
-  /** Node ids pinned to the graph viewport; empty when nothing is pinned. */
+  /** Node ids or column keys pinned to the graph viewport; empty when nothing is pinned. */
   pinned: string[];
   isolate: boolean;
   /** ID of the locally saved filter set that supplies the namespaces and filters. */

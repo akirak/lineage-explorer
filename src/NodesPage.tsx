@@ -62,7 +62,9 @@ function QueryEditor({
   }, [namespaces, selectedNamespaces, groups]);
 
   const [activeNamespace, setActiveNamespace] = useState(tabNamespaces[0] ?? '');
-  const [open, setOpen] = useState(true);
+  // Collapsed by default so the table stays the focus; the trigger summarizes
+  // how many filters are active.
+  const [open, setOpen] = useState(false);
   const currentNamespace = tabNamespaces.includes(activeNamespace)
     ? activeNamespace
     : (tabNamespaces[0] ?? '');

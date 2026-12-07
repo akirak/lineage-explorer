@@ -4,6 +4,8 @@ An interactive web application for exploring [OpenLineage] metadata stored in [D
 
 ![](screenshot.png)
 
+![](screenshot2.png)
+
 ## Features
 
 - **Table & Column Lineage**: Switch seamlessly between high-level dataset/job flows and fine-grained column-to-column transformations.

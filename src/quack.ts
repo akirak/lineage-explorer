@@ -116,7 +116,15 @@ async function createClient(): Promise<QuackClient> {
     return {
       query: async (sql) => {
         const remote = `SELECT * FROM quack_query(${sqlString(quackUri)}, ${sqlString(sql)});`;
-        return (await conn.query(remote)).toArray() as unknown as Row[];
+        try {
+          return (await conn.query(remote)).toArray() as unknown as Row[];
+        } catch (error) {
+          // The UI banner only shows the message; print the full server error
+          // (and the SQL that triggered it) so it can be inspected in the
+          // browser console.
+          console.error(`[quack] query failed:\n${sql}`, error);
+          throw error;
+        }
       },
     };
   } catch (error) {

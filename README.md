@@ -2,6 +2,8 @@
 
 An interactive web application for exploring [OpenLineage] metadata stored in [DuckDB]. Built with [TanStack Start], [TanStack Router], [React Flow], and [DuckDB-Wasm], Lineage Explorer visualizes jobs, datasets, views, and column-level transformations as an interactive left-to-right graph.
 
+![](screenshot.png)
+
 ## Features
 
 - **Table & Column Lineage**: Switch seamlessly between high-level dataset/job flows and fine-grained column-to-column transformations.

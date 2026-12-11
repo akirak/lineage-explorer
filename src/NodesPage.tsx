@@ -2,10 +2,28 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'reac
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Accordion } from '@base-ui-components/react/accordion';
 import { Button } from '@base-ui-components/react/button';
+import { Checkbox } from '@base-ui-components/react/checkbox';
 import { Field } from '@base-ui-components/react/field';
 import { Input } from '@base-ui-components/react/input';
 import { Tabs } from '@base-ui-components/react/tabs';
-import { ArrowRight, Check, ChevronDown, ListFilter, Pin, Plus, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  ChevronDown,
+  Database,
+  ListFilter,
+  Minus,
+  Pin,
+  Plus,
+  Search,
+  Trash2,
+  Workflow,
+  X,
+} from 'lucide-react';
 import type { LineageNode, SkippedNode } from '../shared/types.ts';
 import {
   FILTER_FIELD_OPTIONS,
@@ -270,11 +288,14 @@ function QueryEditor({
   );
 }
 
+type SortKey = 'type' | 'name' | 'namespace' | 'archetype';
+type SortDir = 'asc' | 'desc';
+
 const typeLabel = (n: LineageNode) => (
   <span className="type-label">
     {n.title && n.title !== n.name ? (
       <>
-        <span>{n.title}</span>
+        <span className="type-label-title">{n.title}</span>
         <span className="mono muted type-label-name">{n.name}</span>
       </>
     ) : (
@@ -282,7 +303,6 @@ const typeLabel = (n: LineageNode) => (
     )}
   </span>
 );
-
 /** Why a skipped row could not become a node, used for the row's tooltip. */
 const skippedReason = (n: SkippedNode) =>
   `Missing ${n.missing.map((key) => `"${key}"`).join(', ')}, so this row is not in the graph`;
@@ -359,6 +379,17 @@ export default function NodesPage() {
         : [],
     [graph],
   );
+  const namespaceCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!graph) return counts;
+    for (const n of graph.nodes) {
+      counts.set(n.namespace, (counts.get(n.namespace) ?? 0) + 1);
+    }
+    for (const n of graph.skippedNodes) {
+      if (n.namespace) counts.set(n.namespace, (counts.get(n.namespace) ?? 0) + 1);
+    }
+    return counts;
+  }, [graph]);
   const namespaceOptions = useMemo(
     () => [...new Set([...availableNamespaces, ...namespaces])].sort(),
     [availableNamespaces, namespaces],
@@ -379,10 +410,24 @@ export default function NodesPage() {
   );
 
   const [focusedNamespace, setFocusedNamespace] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<SortKey>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  const toggleSort = useCallback((key: SortKey) => {
+    setSortKey((prevKey) => {
+      if (prevKey === key) {
+        setSortDir((prevDir) => (prevDir === 'asc' ? 'desc' : 'asc'));
+        return prevKey;
+      }
+      setSortDir('asc');
+      return key;
+    });
+  }, []);
 
   const nodes = useMemo(() => {
     if (!graph) return [];
     const term = q.trim().toLowerCase();
+    const dir = sortDir === 'asc' ? 1 : -1;
     return graph.nodes
       .filter((n) => namespaces.length === 0 || namespaces.includes(n.namespace))
       .filter((n) => focusedNamespace === null || n.namespace === focusedNamespace)
@@ -395,13 +440,22 @@ export default function NodesPage() {
           v.toLowerCase().includes(term),
         );
       })
-      .sort(
-        (a, b) =>
+      .sort((a, b) => {
+        const compare =
+          sortKey === 'type'
+            ? a.type.localeCompare(b.type)
+            : sortKey === 'namespace'
+              ? (a.namespace ?? '').localeCompare(b.namespace ?? '')
+              : sortKey === 'archetype'
+                ? (a.archetype ?? '\uffff').localeCompare(b.archetype ?? '\uffff')
+                : (a.title ?? a.name ?? '').localeCompare(b.title ?? b.name ?? '');
+        return (
+          compare * dir ||
           (a.name ?? '').localeCompare(b.name ?? '') ||
-          (a.namespace ?? '').localeCompare(b.namespace ?? ''),
-      );
-  }, [graph, q, type, archetype, namespaces, focusedNamespace, filters]);
-
+          (a.namespace ?? '').localeCompare(b.namespace ?? '')
+        );
+      });
+  }, [graph, q, type, archetype, namespaces, focusedNamespace, filters, sortKey, sortDir]);
   // Rows the assembler dropped for a missing identifier. They run through the
   // same filters as real nodes, but never take part in selection or pinning.
   const skippedNodes = useMemo(() => {
@@ -445,59 +499,94 @@ export default function NodesPage() {
     });
   }, []);
 
-  const selectAll = useCallback(() => setSelectedIds(nodes.map((n) => n.id)), [nodes]);
+  const toggleRowSelection = useCallback((id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((selectedId) => selectedId !== id) : [...prev, id],
+    );
+  }, []);
+
+  const allSelected = nodes.length > 0 && selectedNodes.length === nodes.length;
+  const someSelected = selectedNodes.length > 0 && selectedNodes.length < nodes.length;
+
+  const toggleSelectAll = useCallback(() => {
+    setSelectedIds(allSelected ? [] : nodes.map((n) => n.id));
+  }, [allSelected, nodes]);
+
+  const sortIcon = (key: SortKey) => {
+    if (sortKey !== key) return <ArrowUpDown size={12} className="sort-icon idle" aria-hidden="true" />;
+    return sortDir === 'asc' ? (
+      <ArrowUp size={12} className="sort-icon active" aria-hidden="true" />
+    ) : (
+      <ArrowDown size={12} className="sort-icon active" aria-hidden="true" />
+    );
+  };
 
   return (
     <main className="nodes-main">
-      <form className="filters" onSubmit={(e) => e.preventDefault()} role="search">
-        <Field.Root className="field grow">
-          <Field.Label>Search</Field.Label>
-          <Input
-            type="search"
-            placeholder="Filter by name, namespace, or description"
-            value={q}
-            onChange={(e) => update({ q: e.target.value })}
+      <div className="nodes-inner">
+        <form className="filters" onSubmit={(e) => e.preventDefault()} role="search">
+          <Field.Root className="field grow search-field">
+            <Field.Label>Search</Field.Label>
+            <div className="input-with-icon">
+              <Search size={14} className="input-leading-icon" aria-hidden="true" />
+              <Input
+                type="search"
+                placeholder="Filter by name, namespace, archetype, or description…"
+                value={q}
+                onChange={(e) => update({ q: e.target.value })}
+              />
+              {q && (
+                <button
+                  type="button"
+                  className="input-clear-btn"
+                  onClick={() => update({ q: '' })}
+                  aria-label="Clear search"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </Field.Root>
+          <Field.Root className="field namespace-field">
+            <Field.Label>Namespaces</Field.Label>
+            <NamespacePicker
+              namespaces={namespaceOptions}
+              selected={namespaces}
+              onChange={setNamespaces}
+              counts={namespaceCounts}
+            />
+          </Field.Root>
+          <FilterSelect
+            label="Type"
+            value={type}
+            onChange={(value) => update({ type: value as NodesSearch['type'] })}
+            options={[
+              ['all', 'All types'],
+              ['job', 'Jobs'],
+              ['dataset', 'Datasets'],
+            ]}
           />
-        </Field.Root>
-        <Field.Root className="field namespace-field">
-          <Field.Label>Namespaces</Field.Label>
-          <NamespacePicker
-            namespaces={namespaceOptions}
-            selected={namespaces}
-            onChange={setNamespaces}
+          <FilterSelect
+            label="Archetype"
+            value={archetype}
+            onChange={(value) => update({ archetype: value })}
+            options={[['all', 'All archetypes'], ...archetypes.map((a): [string, string] => [a, a])]}
           />
-        </Field.Root>
-        <FilterSelect
-          label="Type"
-          value={type}
-          onChange={(value) => update({ type: value as NodesSearch['type'] })}
-          options={[
-            ['all', 'All types'],
-            ['job', 'Jobs'],
-            ['dataset', 'Datasets'],
-          ]}
-        />
-        <FilterSelect
-          label="Archetype"
-          value={archetype}
-          onChange={(value) => update({ archetype: value })}
-          options={[['all', 'All archetypes'], ...archetypes.map((a): [string, string] => [a, a])]}
-        />
-        <Button
-          className="btn"
-          type="button"
-          onClick={() => {
-            setFilters([]);
-            setNamespaces([]);
-            update({ q: '', type: 'all', archetype: 'all', filterSet: '' });
-          }}
-          disabled={!hasFilters}
-        >
-          <X size={15} aria-hidden="true" />
-          Clear
-        </Button>
-      </form>
-
+          {hasFilters && (
+            <Button
+              className="btn ghost"
+              type="button"
+              onClick={() => {
+                setFilters([]);
+                setNamespaces([]);
+                update({ q: '', type: 'all', archetype: 'all', filterSet: '' });
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+              Reset
+            </Button>
+          )}
+        </form>
       <QueryEditor
         namespaces={availableNamespaces}
         selectedNamespaces={namespaces}
@@ -513,7 +602,10 @@ export default function NodesPage() {
       )}
       {!error && graph && graph.warnings.length > 0 && (
         <div className="banner warning inline" role="status">
-          <strong>Some lineage rows were skipped.</strong>
+          <div className="banner-head">
+            <AlertTriangle size={15} aria-hidden="true" />
+            <strong>Some lineage rows were skipped ({graph.warnings.length})</strong>
+          </div>
           <ul className="banner-list">
             {graph.warnings.map((warning) => (
               <li key={warning}>{warning}</li>
@@ -521,46 +613,44 @@ export default function NodesPage() {
           </ul>
         </div>
       )}
-      {!error && loading && <p className="muted nodes-status">Loading…</p>}
+      {!error && loading && <p className="muted nodes-status">Loading lineage catalog…</p>}
       {!error && !loading && graph && (
         <>
           <div className="nodes-toolbar">
             <p className="muted nodes-status">
-              {nodes.length + skippedNodes.length} of{' '}
+              <strong>{nodes.length + skippedNodes.length}</strong> of{' '}
               {graph.nodes.length + graph.skippedNodes.length} nodes
-              {skippedNodes.length > 0 && ` · ${skippedNodes.length} skipped`}
-              {selectedNodes.length > 0 && ` · ${selectedNodes.length} selected`}
+              {focusedNamespace && (
+                <span className="status-pill">Namespace: {focusedNamespace}</span>
+              )}
+              {skippedNodes.length > 0 && (
+                <span className="status-pill warn">{skippedNodes.length} skipped</span>
+              )}
+              {selectedNodes.length > 0 && (
+                <span className="status-pill accent">{selectedNodes.length} selected</span>
+              )}
             </p>
             <div className="selection-actions">
-              <Button
-                className="btn small"
-                type="button"
-                onClick={selectAll}
-                disabled={nodes.length === 0 || selectedNodes.length === nodes.length}
-              >
-                <Check size={14} aria-hidden="true" />
-                Select all
-              </Button>
               {selectedNodes.length > 0 && (
                 <>
-                  <Button className="btn small" type="button" onClick={() => setSelectedIds([])}>
-                    <X size={14} aria-hidden="true" />
+                  <Button className="btn small ghost" type="button" onClick={() => setSelectedIds([])}>
+                    <X size={13} aria-hidden="true" />
                     Clear selection
                   </Button>
-                  {selectedNodes.length > 1 && (
-                    <Link
-                      to="/"
-                      search={{
-                        pinned: selectedNodes.map((n) => n.id),
-                        selected: '',
-                        filterSet,
-                      }}
-                      className="btn small primary"
-                    >
-                      <Pin size={14} aria-hidden="true" />
-                      View graph with the selected nodes pinned
-                    </Link>
-                  )}
+                  <Link
+                    to="/"
+                    search={{
+                      pinned: selectedNodes.map((n) => n.id),
+                      selected: selectedNodes.length === 1 ? selectedNodes[0].id : '',
+                      filterSet,
+                    }}
+                    className="btn small primary"
+                  >
+                    <Pin size={13} aria-hidden="true" />
+                    {selectedNodes.length === 1
+                      ? 'Open pinned in graph'
+                      : `Pin ${selectedNodes.length} nodes in graph`}
+                  </Link>
                 </>
               )}
             </div>
@@ -569,69 +659,128 @@ export default function NodesPage() {
             <table className="nodes-table">
               <thead>
                 <tr>
-                  <th scope="col">Type</th>
-                  <th scope="col">Name</th>
-                  <th scope="col">Namespace</th>
-                  <th scope="col">Archetype</th>
+                  <th scope="col" className="check-col">
+                    <Checkbox.Root
+                      className="checkbox"
+                      checked={allSelected}
+                      indeterminate={someSelected}
+                      disabled={nodes.length === 0}
+                      onCheckedChange={toggleSelectAll}
+                      aria-label={allSelected ? 'Deselect all visible nodes' : 'Select all visible nodes'}
+                    >
+                      <Checkbox.Indicator className="checkbox-indicator" keepMounted>
+                        {someSelected ? (
+                          <Minus size={11} strokeWidth={3} aria-hidden="true" />
+                        ) : (
+                          <Check size={11} strokeWidth={3} aria-hidden="true" />
+                        )}
+                      </Checkbox.Indicator>
+                    </Checkbox.Root>
+                  </th>
+                  <th scope="col" aria-sort={sortKey === 'type' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button type="button" className="th-sort" onClick={() => toggleSort('type')}>
+                      Type {sortIcon('type')}
+                    </button>
+                  </th>
+                  <th scope="col" aria-sort={sortKey === 'name' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button type="button" className="th-sort" onClick={() => toggleSort('name')}>
+                      Name {sortIcon('name')}
+                    </button>
+                  </th>
+                  <th scope="col" aria-sort={sortKey === 'namespace' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button type="button" className="th-sort" onClick={() => toggleSort('namespace')}>
+                      Namespace {sortIcon('namespace')}
+                    </button>
+                  </th>
+                  <th scope="col" aria-sort={sortKey === 'archetype' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                    <button type="button" className="th-sort" onClick={() => toggleSort('archetype')}>
+                      Archetype {sortIcon('archetype')}
+                    </button>
+                  </th>
                   <th scope="col">Description</th>
-                  <th scope="col">
+                  <th scope="col" className="actions-col">
                     <span className="sr-only">Graph</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {nodes.map((n) => (
-                  <tr
-                    key={n.id}
-                    className={selectedSet.has(n.id) ? 'selectable selected' : 'selectable'}
-                    aria-selected={selectedSet.has(n.id)}
-                    onClick={(event) => selectRow(event, n.id)}
-                  >
-                    <td>
-                      <span className={`kind kind-${n.type}`}>{n.type}</span>
-                    </td>
-                    <td className="mono name-cell" title={n.title ?? n.name}>
-                      {typeLabel(n)}
-                    </td>
-                    <td className="mono muted">{n.namespace}</td>
-                    <td>
-                      {n.archetype ? (
-                        <span className="archetype-badge static">{n.archetype}</span>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                    <td className="desc-cell" title={n.description ?? undefined}>
-                      {n.description}
-                    </td>
-                    <td className="actions-cell">
-                      <Link
-                        to="/"
-                        search={{
-                          selected: n.id,
-                          filterSet,
-                        }}
-                        className="btn small"
-                        aria-label={`Browse ${n.name} in the graph`}
-                      >
-                        Graph
-                        <ArrowRight size={14} aria-hidden="true" />
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                {nodes.map((n) => {
+                  const isSelected = selectedSet.has(n.id);
+                  return (
+                    <tr
+                      key={n.id}
+                      className={isSelected ? 'selectable selected' : 'selectable'}
+                      aria-selected={isSelected}
+                      onClick={(event) => selectRow(event, n.id)}
+                    >
+                      <td className="check-col">
+                        <Checkbox.Root
+                          className="checkbox"
+                          checked={isSelected}
+                          onCheckedChange={() => toggleRowSelection(n.id)}
+                          aria-label={`Select ${n.title ?? n.name}`}
+                        >
+                          <Checkbox.Indicator className="checkbox-indicator" keepMounted>
+                            <Check size={11} strokeWidth={3} aria-hidden="true" />
+                          </Checkbox.Indicator>
+                        </Checkbox.Root>
+                      </td>
+                      <td>
+                        <span className={`kind kind-${n.type} with-icon`}>
+                          {n.type === 'job' ? (
+                            <Workflow size={11} aria-hidden="true" />
+                          ) : (
+                            <Database size={11} aria-hidden="true" />
+                          )}
+                          {n.type}
+                        </span>
+                      </td>
+                      <td className="mono name-cell" title={n.title ?? n.name}>
+                        {typeLabel(n)}
+                      </td>
+                      <td className="mono muted ns-cell">{n.namespace}</td>
+                      <td>
+                        {n.archetype ? (
+                          <span className="archetype-badge static">{n.archetype}</span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td className="desc-cell" title={n.description ?? undefined}>
+                        {n.description || <span className="muted">—</span>}
+                      </td>
+                      <td className="actions-cell">
+                        <Link
+                          to="/"
+                          search={{
+                            selected: n.id,
+                            filterSet,
+                          }}
+                          className="btn small row-action"
+                          aria-label={`Browse ${n.name} in the graph`}
+                        >
+                          Graph
+                          <ArrowRight size={13} aria-hidden="true" />
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {skippedNodes.map((n) => (
                   <tr key={n.id} className="skipped" title={skippedReason(n)}>
+                    <td className="check-col" />
                     <td>
-                      <span className={`kind kind-${n.type}`}>{n.type}</span>{' '}
-                      <span className="skipped-badge">skipped</span>
+                      <span className="kind-stack">
+                        <span className={`kind kind-${n.type}`}>{n.type}</span>
+                        <span className="skipped-badge">skipped</span>
+                      </span>
                     </td>
                     <td className="mono name-cell" title={n.title ?? n.name ?? undefined}>
                       {n.name ? (
                         <span className="type-label">
                           {n.title && n.title !== n.name ? (
                             <>
-                              <span>{n.title}</span>
+                              <span className="type-label-title">{n.title}</span>
                               <span className="mono muted type-label-name">{n.name}</span>
                             </>
                           ) : (
@@ -640,14 +789,14 @@ export default function NodesPage() {
                         </span>
                       ) : n.title ? (
                         <span className="type-label">
-                          <span>{n.title}</span>
+                          <span className="type-label-title">{n.title}</span>
                           <span className="mono muted type-label-name">—</span>
                         </span>
                       ) : (
                         <span className="muted">—</span>
                       )}
                     </td>
-                    <td className="mono muted">{n.namespace ?? '—'}</td>
+                    <td className="mono muted ns-cell">{n.namespace ?? '—'}</td>
                     <td>
                       {n.archetype ? (
                         <span className="archetype-badge static">{n.archetype}</span>
@@ -666,7 +815,7 @@ export default function NodesPage() {
                         title={skippedReason(n)}
                       >
                         Graph
-                        <ArrowRight size={14} aria-hidden="true" />
+                        <ArrowRight size={13} aria-hidden="true" />
                       </Button>
                     </td>
                   </tr>
@@ -674,11 +823,15 @@ export default function NodesPage() {
               </tbody>
             </table>
             {nodes.length + skippedNodes.length === 0 && (
-              <p className="muted empty">No nodes match these filters.</p>
+              <div className="empty">
+                <p className="empty-title">No matching nodes</p>
+                <p className="muted small">Try clearing search terms or adjusting namespace filters.</p>
+              </div>
             )}
           </div>
         </>
       )}
+      </div>
     </main>
   );
 }

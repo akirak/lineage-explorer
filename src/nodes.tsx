@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react';
-import { Pin } from 'lucide-react';
+import { Database, Pin, Table2, Workflow } from 'lucide-react';
 import type { DatasetNode as DatasetData, JobNode as JobData } from '../shared/types.ts';
 
 export type Role = 'none' | 'selected' | 'up' | 'down';
@@ -50,13 +50,18 @@ const PinBadge = () => (
 export function DatasetNode({ data }: NodeProps<DatasetFlowNode>) {
   return (
     <div
-      className={`node dataset role-${data.role}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}${archetypeClass(data.archetype)}`}
+      className={`node dataset role-${data.role ?? 'none'}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}${archetypeClass(data.archetype)}`}
       title={nodeTooltip(data.title, data.name, data.namespace, data.description, data.archetype)}
     >
       <Handle type="target" position={Position.Left} style={handleStyle} />
       {data.pinned && <PinBadge />}
-      <div className="node-name">{nodeLabel(data.title, data.name)}</div>
-      <div className="node-ns">{data.namespace}</div>
+      <div className="node-icon dataset-icon" aria-hidden="true">
+        <Database size={14} />
+      </div>
+      <div className="node-text">
+        <div className="node-name">{nodeLabel(data.title, data.name)}</div>
+        <div className="node-ns">{data.namespace}</div>
+      </div>
       {data.archetype && <span className="archetype-badge">{data.archetype}</span>}
       <Handle type="source" position={Position.Right} style={handleStyle} />
     </div>
@@ -66,11 +71,14 @@ export function DatasetNode({ data }: NodeProps<DatasetFlowNode>) {
 export function JobNode({ data }: NodeProps<JobFlowNode>) {
   return (
     <div
-      className={`node job role-${data.role}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}${archetypeClass(data.archetype)}`}
+      className={`node job role-${data.role ?? 'none'}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}${archetypeClass(data.archetype)}`}
       title={nodeTooltip(data.title, data.name, data.namespace, data.description, data.archetype)}
     >
       <Handle type="target" position={Position.Left} style={handleStyle} />
       {data.pinned && <PinBadge />}
+      <div className="node-icon job-icon" aria-hidden="true">
+        <Workflow size={14} />
+      </div>
       <div className="node-text">
         <div className="node-name">{nodeLabel(data.title, data.name)}</div>
         <div className="node-ns">{data.namespace}</div>
@@ -88,14 +96,21 @@ export function TableNode({ id, data }: NodeProps<TableFlowNode>) {
   useEffect(() => updateNodeInternals(id), [id, fieldsKey, updateNodeInternals]);
 
   return (
-    <div className={`table-node role-${data.role}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}`}>
+    <div className={`table-node role-${data.role ?? 'none'}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}`}>
       <div
         className={`table-head${archetypeClass(data.archetype)}`}
         title={nodeTooltip(data.title, data.name, data.namespace, data.description, data.archetype)}
       >
         {data.pinned && <PinBadge />}
-        <div className="node-name">{nodeLabel(data.title, data.name)}</div>
-        <div className="node-ns">{data.namespace}</div>
+        <div className="table-head-main">
+          <div className="node-icon table-icon" aria-hidden="true">
+            <Table2 size={14} />
+          </div>
+          <div className="node-text">
+            <div className="node-name">{nodeLabel(data.title, data.name)}</div>
+            <div className="node-ns">{data.namespace}</div>
+          </div>
+        </div>
         {data.archetype && <span className="archetype-badge">{data.archetype}</span>}
       </div>
       <ul className="table-fields">
@@ -121,13 +136,15 @@ export function TableNode({ id, data }: NodeProps<TableFlowNode>) {
                   </span>
                 )}
               </span>
-              {f.type && <span className="field-type">{f.type}</span>}
-              {pinned && (
-                <span className="field-pin" title="Pinned">
-                  <Pin size={10} aria-hidden="true" />
-                  <span className="sr-only">Pinned</span>
-                </span>
-              )}
+              <span className="field-meta">
+                {f.type && <span className="field-type">{f.type}</span>}
+                {pinned && (
+                  <span className="field-pin" title="Pinned">
+                    <Pin size={10} aria-hidden="true" />
+                    <span className="sr-only">Pinned</span>
+                  </span>
+                )}
+              </span>
               <Handle id={outHandle(f.name)} type="source" position={Position.Right} style={handleStyle} />
             </li>
           );

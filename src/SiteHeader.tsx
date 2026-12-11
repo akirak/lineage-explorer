@@ -4,9 +4,10 @@ import { Button } from '@base-ui-components/react/button';
 import { Dialog } from '@base-ui-components/react/dialog';
 import { Field } from '@base-ui-components/react/field';
 import { Input } from '@base-ui-components/react/input';
-import { Copy, Network, Pencil, Rows3, X } from 'lucide-react';
+import { Bookmark, Copy, GitFork, Network, Pencil, Rows3, Trash2, X } from 'lucide-react';
 import {
   createFilterSet,
+  deleteFilterSet,
   updateFilterSet,
   useFilterSets,
   type SavedFilterSet,
@@ -73,12 +74,24 @@ export default function SiteHeader() {
 
   const clearFilters = () => updateSearch({ filterSet: '' });
 
+  const removeActiveSet = () => {
+    if (!activeSet) return;
+    deleteFilterSet(activeSet.id);
+    updateSearch({ filterSet: '' });
+  };
+
   // Only the saved filter set ID travels between the Nodes and Graph views.
   const carriedSearch = filterSetId ? { filterSet: filterSetId } : {};
 
   return (
     <header className="topbar">
-      <h1>Lineage explorer</h1>
+      <Link to="/" search={carriedSearch} className="brand">
+        <span className="brand-mark" aria-hidden="true">
+          <GitFork size={16} strokeWidth={2.25} />
+        </span>
+        <span className="brand-title">Lineage Explorer</span>
+      </Link>
+      <span className="topbar-divider" aria-hidden="true" />
       <nav className="nav" aria-label="Views">
         <Link
           to="/"
@@ -87,20 +100,24 @@ export default function SiteHeader() {
           activeProps={{ className: 'on' }}
           activeOptions={{ exact: true }}
         >
-          <Network size={16} aria-hidden="true" />
+          <Network size={15} aria-hidden="true" />
           Graph
         </Link>
         <Link to="/nodes" search={carriedSearch} className="nav-link" activeProps={{ className: 'on' }}>
-          <Rows3 size={16} aria-hidden="true" />
+          <Rows3 size={15} aria-hidden="true" />
           Nodes
         </Link>
       </nav>
 
       <div className="filter-set-bar">
+        <span className="filter-set-label" aria-hidden="true">
+          <Bookmark size={14} />
+          <span>Filter set</span>
+        </span>
         <FilterSelect
           label="Filter set"
           hideLabel
-          className="header-filter-set"
+          className={`header-filter-set${activeSet ? ' has-active' : ''}`}
           value={filterSetId || NO_FILTER_SET}
           onChange={(value) => {
             if (value === NO_FILTER_SET) {
@@ -111,7 +128,7 @@ export default function SiteHeader() {
             if (set) loadFilterSet(set);
           }}
           options={[
-            [NO_FILTER_SET, savedSets.length > 0 ? 'No saved filter set' : 'No saved sets yet'],
+            [NO_FILTER_SET, savedSets.length > 0 ? 'All data (no filter set)' : 'No saved sets yet'],
             ...savedSets.map((set): [string, string] => [set.id, set.name]),
           ]}
         />
@@ -122,26 +139,38 @@ export default function SiteHeader() {
               if (!open) setDialogMode(null);
             }}
           >
-            <Button
-              className="btn small"
-              type="button"
-              onClick={openRename}
-              disabled={!activeSet}
-              title="Rename the active filter set"
-            >
-              <Pencil size={14} aria-hidden="true" />
-              Rename
-            </Button>
-            <Button
-              className="btn small"
-              type="button"
-              onClick={openDuplicate}
-              disabled={!activeSet}
-              title="Duplicate the active filter set with a new name"
-            >
-              <Copy size={14} aria-hidden="true" />
-              Duplicate
-            </Button>
+            <div className="filter-set-actions">
+              <Button
+                className="btn small ghost"
+                type="button"
+                onClick={openRename}
+                disabled={!activeSet}
+                title="Rename the active filter set"
+              >
+                <Pencil size={13} aria-hidden="true" />
+                Rename
+              </Button>
+              <Button
+                className="btn small ghost"
+                type="button"
+                onClick={openDuplicate}
+                disabled={!activeSet}
+                title="Duplicate the active filter set with a new name"
+              >
+                <Copy size={13} aria-hidden="true" />
+                Duplicate
+              </Button>
+              <Button
+                className="btn small ghost danger"
+                type="button"
+                onClick={removeActiveSet}
+                disabled={!activeSet}
+                aria-label="Delete the active filter set"
+                title="Delete the active filter set"
+              >
+                <Trash2 size={13} aria-hidden="true" />
+              </Button>
+            </div>
             <Dialog.Portal>
               <Dialog.Backdrop className="modal-backdrop" />
               <Dialog.Viewport className="modal-viewport">
@@ -178,16 +207,17 @@ export default function SiteHeader() {
             </Dialog.Portal>
           </Dialog.Root>
         )}
-        <Button
-          className="btn small"
-          type="button"
-          onClick={clearFilters}
-          disabled={!activeSet && !filterSetId}
-          title="Clear the active filter set"
-        >
-          <X size={14} aria-hidden="true" />
-          Clear
-        </Button>
+        {(activeSet || filterSetId) && (
+          <Button
+            className="btn small ghost"
+            type="button"
+            onClick={clearFilters}
+            title="Clear the active filter set"
+          >
+            <X size={13} aria-hidden="true" />
+            Clear
+          </Button>
+        )}
       </div>
     </header>
   );

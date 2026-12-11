@@ -26,6 +26,8 @@ import {
   ChevronUp,
   Columns3,
   Copy,
+  Database,
+  GitBranch,
   ListFilter,
   LocateFixed,
   Maximize2,
@@ -34,6 +36,7 @@ import {
   RefreshCw,
   Search,
   Table2,
+  Workflow,
   X,
 } from 'lucide-react';
 import type { ColumnEdge, Crud, DatasetField, DatasetNode, Graph, LineageEdge, LineageNode } from '../shared/types.ts';
@@ -51,16 +54,16 @@ import { adjacency, layoutNodes, tableHeight, traverse, NODE_W, NODE_H, TABLE_W 
 import { inHandle, nodeTypes, outHandle, type LineageFlowNode, type Role, type TableFlowNode } from './nodes.tsx';
 import NamespacePicker from './NamespacePicker.tsx';
 
-const EDGE_IDLE = '#9aa6a9';
-const EDGE_ACTIVE = '#0d6b62';
-const EDGE_VIEW = '#8b6bb8';
-const EDGE_VIEW_ACTIVE = '#5b3d8f';
+const EDGE_IDLE = '#94a3a8';
+const EDGE_ACTIVE = '#0f766e';
+const EDGE_VIEW = '#7c5cbf';
+const EDGE_VIEW_ACTIVE = '#5b3d99';
 
 // Output edges carry the job_output.crud marker: create, update, or delete.
 const EDGE_CRUD: Record<Crud, { idle: string; active: string }> = {
-  C: { idle: '#2e7d4f', active: '#1d5c37' },
-  U: { idle: '#b7791f', active: '#8a5a12' },
-  D: { idle: '#b3382c', active: '#7f241b' },
+  C: { idle: '#25794d', active: '#165a36' },
+  U: { idle: '#b7791f', active: '#8a5810' },
+  D: { idle: '#c0392b', active: '#8c2218' },
 };
 const CRUD_LABEL: Record<Crud, string> = { C: 'Create', U: 'Update', D: 'Delete' };
 const CRUD_LEGEND: Crud[] = ['C', 'U', 'D'];
@@ -70,7 +73,6 @@ const DIRECTION_OPTIONS: { value: LineageDirection; label: string; title: string
   { value: 'downstream', label: 'Downstream', title: 'Downstream only' },
   { value: 'upstream', label: 'Upstream', title: 'Upstream only' },
 ];
-
 function ToolbarIconButton({ label, children, ...props }: ComponentProps<typeof Toolbar.Button> & { label: string }) {
   return (
     <Tooltip.Root>
@@ -146,8 +148,14 @@ async function copyTableToClipboard(table: TableData) {
   await navigator.clipboard.writeText(text);
 }
 
-type SearchMatch = { id: string; kind: 'job' | 'dataset' | 'column'; name: string; context: string };
-
+type SearchMatch = {
+  id: string;
+  kind: 'job' | 'dataset' | 'column';
+  name: string;
+  title?: string | null;
+  archetype?: string | null;
+  context: string;
+};
 type Selection =
   | { kind: 'node'; node: LineageNode }
   | { kind: 'column'; dataset: DatasetNode; field: DatasetField };
@@ -173,12 +181,12 @@ function edgeStyle(
         ? EDGE_ACTIVE
         : EDGE_IDLE;
   return {
-    markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+    markerEnd: { type: MarkerType.ArrowClosed, color, width: 15, height: 15 },
     style: {
       stroke: color,
-      strokeWidth: active ? 2 : 1.25,
+      strokeWidth: active ? 2.25 : 1.35,
       strokeDasharray: dashed || view ? '5 4' : undefined,
-      opacity: hasSelection && !active ? 0.18 : 1,
+      opacity: hasSelection && !active ? 0.16 : 1,
     },
   };
 }
@@ -221,8 +229,11 @@ function Explorer() {
     await reload();
   }, [reload]);
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
   const selectedId = selected || null;
-
   const updateSearch = useCallback(
     (patch: Partial<ExplorerSearch> | ((prev: ExplorerSearch) => Partial<ExplorerSearch>)) =>
       navigate({
@@ -264,7 +275,14 @@ function Explorer() {
     () => (graph ? [...new Set(graph.nodes.map((n) => n.namespace))].sort() : []),
     [graph],
   );
-
+  const namespaceCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!graph) return counts;
+    for (const n of graph.nodes) {
+      counts.set(n.namespace, (counts.get(n.namespace) ?? 0) + 1);
+    }
+    return counts;
+  }, [graph]);
   const scoped = useMemo<Graph>(() => {
     if (!graph) return { nodes: [], edges: [], columnEdges: [], skippedNodes: [], warnings: [] };
     if (namespaces.length === 0 && !hasActiveFilters(filters)) return graph;
@@ -543,6 +561,20 @@ function Explorer() {
     centerOn(id);
   }, [selectedId, centerOn]);
 
+  // Fit the viewport smoothly on first graph render and when switching mode or isolation.
+  const prevFitKey = useRef('');
+  useEffect(() => {
+    if (positioned.length === 0) return;
+    const key = `${mode}:${isolating ? selectedId ?? '' : ''}:${pinnedLineage ? `${degree}:${direction}:${pinned.join(',')}` : ''}`;
+    if (prevFitKey.current === key) return;
+    const isInitial = prevFitKey.current === '';
+    prevFitKey.current = key;
+    if (pendingCenter.current) return;
+    const timer = window.setTimeout(() => {
+      fitView({ padding: 0.18, duration: isInitial ? 200 : 320 });
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [positioned.length, mode, isolating, selectedId, pinnedLineage, degree, direction, pinned, fitView]);
   const rfNodes = useMemo<Node[]>(
     () =>
       positioned.map((n) => {
@@ -606,20 +638,47 @@ function Explorer() {
     const out: SearchMatch[] = [];
     for (const n of scoped.nodes) {
       if (mode === 'column' && n.type === 'job') continue;
-      if (hit(n.name, n.namespace, n.title ?? '', n.description ?? '', n.archetype ?? '')) out.push({ id: n.id, kind: n.type, name: n.name, context: n.namespace });
+      if (hit(n.name, n.namespace, n.title ?? '', n.description ?? '', n.archetype ?? '')) {
+        out.push({
+          id: n.id,
+          kind: n.type,
+          name: n.name,
+          title: n.title,
+          archetype: n.archetype,
+          context: n.namespace,
+        });
+      }
     }
     if (mode === 'column') {
       for (const d of datasets) {
         for (const f of d.fields) {
-          if (hit(f.name)) out.push({ id: colKey(d.id, f.name), kind: 'column', name: f.name, context: d.name });
+          if (hit(f.name, f.description ?? '')) {
+            out.push({ id: colKey(d.id, f.name), kind: 'column', name: f.name, context: d.title ?? d.name });
+          }
         }
       }
     }
-    return out.slice(0, 8);
+    return out.slice(0, 10);
   }, [query, scoped, datasets, mode]);
+
+  useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [query, mode]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as globalThis.Node)) {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [searchOpen]);
 
   const focusNode = (id: string) => {
     setQuery('');
+    setSearchOpen(false);
     const col = splitColKey(id);
     const target = graph?.nodes.find((n) => n.id === (col?.datasetId ?? id));
     const nextMode: Mode = col
@@ -666,6 +725,47 @@ function Explorer() {
     [updateSearch],
   );
 
+  const clearAllPins = useCallback(() => {
+    updateSearch({ pinned: [], degree: 'all', direction: 'all' });
+  }, [updateSearch]);
+
+  // Keyboard shortcuts for fast graph navigation.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target != null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isTyping) return;
+      if (event.key === '/') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
+      } else if (event.key === 'Escape' && selectedId) {
+        select(null);
+      } else if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault();
+        fitView({ padding: 0.18, duration: 300 });
+      } else if (event.key === '1') {
+        setMode('table');
+      } else if (event.key === '2') {
+        setMode('column');
+      } else if ((event.key === 'p' || event.key === 'P') && selectedId) {
+        event.preventDefault();
+        togglePin(selectedId);
+      } else if ((event.key === 'i' || event.key === 'I') && hasSelection) {
+        event.preventDefault();
+        updateSearch((prev) => ({ isolate: !prev.isolate }));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedId, hasSelection, fitView, select, togglePin, updateSearch, mode]);
+
   const onNodeClick = (event: MouseEvent, n: Node) => {
     const field = (event.target as HTMLElement).closest('[data-field]')?.getAttribute('data-field');
     const id = mode === 'column' && field != null ? colKey(n.id, field) : n.id;
@@ -680,6 +780,17 @@ function Explorer() {
     select(id);
   };
 
+  const graphStats = useMemo(() => {
+    if (mode === 'table') {
+      const jobCount = tableVisible.nodes.filter((n) => n.type === 'job').length;
+      const datasetCount = tableVisible.nodes.length - jobCount;
+      return { primary: `${datasetCount} datasets`, secondary: `${jobCount} jobs` };
+    }
+    return {
+      primary: `${columnVisible.datasets.length} tables`,
+      secondary: `${columnVisible.links.length} column links`,
+    };
+  }, [mode, tableVisible.nodes, columnVisible.datasets.length, columnVisible.links.length]);
 
   return (
     <main className="stage">
@@ -694,35 +805,89 @@ function Explorer() {
             if (next) setMode(next);
           }}
         >
-          <Toggle value="table" className="segment" aria-label="Table lineage" title="Table lineage">
-            <Table2 size={15} aria-hidden="true" />
+          <Toggle value="table" className="segment" aria-label="Table lineage (1)" title="Table lineage (1)">
+            <Table2 size={14} aria-hidden="true" />
             Table
           </Toggle>
-          <Toggle value="column" className="segment" aria-label="Column lineage" title="Column lineage">
-            <Columns3 size={15} aria-hidden="true" />
+          <Toggle value="column" className="segment" aria-label="Column lineage (2)" title="Column lineage (2)">
+            <Columns3 size={14} aria-hidden="true" />
             Column
           </Toggle>
         </ToggleGroup>
-        <div className="search">
-          <Search size={15} className="search-icon" aria-hidden="true" />
+        <div className="search" ref={searchBoxRef}>
+          <Search size={14} className="search-icon" aria-hidden="true" />
           <Toolbar.Input
+            ref={searchInputRef}
             type="search"
-            placeholder={mode === 'table' ? 'Find a job or dataset' : 'Find a dataset or column'}
+            placeholder={mode === 'table' ? 'Find a job or dataset…' : 'Find a dataset or column…'}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setSearchOpen(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSearchOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setSearchOpen(false);
+                setQuery('');
+                searchInputRef.current?.blur();
+              } else if (e.key === 'ArrowDown' && matches.length > 0) {
+                e.preventDefault();
+                setActiveMatchIndex((prev) => (prev + 1) % matches.length);
+              } else if (e.key === 'ArrowUp' && matches.length > 0) {
+                e.preventDefault();
+                setActiveMatchIndex((prev) => (prev - 1 + matches.length) % matches.length);
+              } else if (e.key === 'Enter' && matches.length > 0) {
+                e.preventDefault();
+                focusNode(matches[activeMatchIndex]?.id ?? matches[0].id);
+              }
+            }}
             aria-label={mode === 'table' ? 'Find a job or dataset' : 'Find a dataset or column'}
           />
-          {matches.length > 0 && (
-            <ul className="results">
-              {matches.map((m) => (
-                <li key={m.id}>
-                  <Button className="result-item" onClick={() => focusNode(m.id)}>
-                    <span className={`kind kind-${m.kind}`}>{m.kind}</span>
-                    <span className="r-name">{m.name}</span>
-                    <span className="r-ns">{m.context}</span>
-                  </Button>
-                </li>
-              ))}
+          {query ? (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={() => {
+                setQuery('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label="Clear search"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          ) : (
+            <kbd className="search-kbd" aria-hidden="true">/</kbd>
+          )}
+          {searchOpen && query.trim() !== '' && (
+            <ul className="results" role="listbox">
+              {matches.length === 0 ? (
+                <li className="results-empty muted small">No matches for “{query.trim()}”</li>
+              ) : (
+                matches.map((m, idx) => (
+                  <li key={m.id} role="option" aria-selected={idx === activeMatchIndex}>
+                    <Button
+                      className={`result-item${idx === activeMatchIndex ? ' active' : ''}`}
+                      onMouseEnter={() => setActiveMatchIndex(idx)}
+                      onClick={() => focusNode(m.id)}
+                    >
+                      <span className={`kind kind-${m.kind}`}>{m.kind}</span>
+                      <span className="r-main">
+                        <span className="r-name">
+                          {m.title && m.title !== m.name ? m.title : m.name}
+                        </span>
+                        {m.title && m.title !== m.name && (
+                          <span className="r-sub mono">{m.name}</span>
+                        )}
+                      </span>
+                      <span className="r-ns">
+                        {m.context}
+                        {m.archetype && <span className="r-arch"> · {m.archetype}</span>}
+                      </span>
+                    </Button>
+                  </li>
+                ))
+              )}
             </ul>
           )}
         </div>
@@ -730,10 +895,11 @@ function Explorer() {
           namespaces={availableNamespaces}
           selected={namespaces}
           onChange={changeNamespaces}
+          counts={namespaceCounts}
         />
         {activeFilterCount > 0 && (
           <div className="query-chip" title={filterSummary}>
-            <ListFilter size={15} aria-hidden="true" />
+            <ListFilter size={14} aria-hidden="true" />
             <span className="query-chip-label">
               {activeFilterCount} {activeFilterCount === 1 ? 'filter' : 'filters'}
             </span>
@@ -742,22 +908,46 @@ function Explorer() {
             </Link>
           </div>
         )}
-        <div className="toolbar-actions">
-          <ToolbarIconButton
-            className="toolbar-action"
-            label={loading ? 'Refreshing the database' : 'Refresh the database'}
-            onClick={refreshDatabase}
-            disabled={loading}
-          >
-            <RefreshCw size={17} className={loading ? 'spin' : undefined} aria-hidden="true" />
-          </ToolbarIconButton>
-          <ToolbarIconButton
-            className="toolbar-action"
-            label="Fit view"
-            onClick={() => fitView({ padding: 0.2, duration: 300 })}
-          >
-            <Maximize2 size={17} aria-hidden="true" />
-          </ToolbarIconButton>
+        {isolating && (
+          <div className="isolate-chip">
+            <GitBranch size={13} aria-hidden="true" />
+            <span>Isolated lineage</span>
+            <button
+              type="button"
+              className="isolate-chip-clear"
+              onClick={() => updateSearch({ isolate: false })}
+              aria-label="Show the full graph"
+              title="Show the full graph (I)"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        <div className="toolbar-right">
+          {graph && !loading && (
+            <div className="graph-stats" aria-label="Visible graph summary">
+              <span>{graphStats.primary}</span>
+              <span className="graph-stats-dot" aria-hidden="true">·</span>
+              <span>{graphStats.secondary}</span>
+            </div>
+          )}
+          <div className="toolbar-actions">
+            <ToolbarIconButton
+              className="toolbar-action"
+              label={loading ? 'Refreshing the database' : 'Refresh the database'}
+              onClick={refreshDatabase}
+              disabled={loading}
+            >
+              <RefreshCw size={15} className={loading ? 'spin' : undefined} aria-hidden="true" />
+            </ToolbarIconButton>
+            <ToolbarIconButton
+              className="toolbar-action"
+              label="Fit view (F)"
+              onClick={() => fitView({ padding: 0.18, duration: 300 })}
+            >
+              <Maximize2 size={15} aria-hidden="true" />
+            </ToolbarIconButton>
+          </div>
         </div>
       </Toolbar.Root>
 
@@ -782,6 +972,12 @@ function Explorer() {
         </div>
 
         <div className="canvas">
+          {loading && !graph && (
+            <div className="canvas-loading" role="status" aria-live="polite">
+              <RefreshCw size={18} className="spin" aria-hidden="true" />
+              <span>Loading lineage graph…</span>
+            </div>
+          )}
           <ReactFlow
             nodes={rfNodes}
             edges={rfEdges}
@@ -794,8 +990,8 @@ function Explorer() {
             onPaneClick={() => select(null)}
             proOptions={{ hideAttribution: true }}
           >
-            <Background gap={24} size={1} color="#d6dcdc" />
-            <Controls showInteractive={false} showFitView={false} />
+            <Background gap={22} size={1.25} color="#cbd4d7" />
+            <Controls showInteractive={false} showFitView={false} position="bottom-left" />
             {pinnedItems.length > 0 && (
               <Panel position="top-left" className="pinned-panel">
                 <PinnedPanel
@@ -807,14 +1003,21 @@ function Explorer() {
                   onDirectionChange={(next) => updateSearch({ direction: next })}
                   onReveal={focusNode}
                   onUnpin={togglePin}
+                  onClearAll={clearAllPins}
                 />
               </Panel>
             )}
             <MiniMap
               pannable
               zoomable
-              nodeColor={(n) => (n.type === 'job' ? '#0d6b62' : '#b9c3c4')}
-              maskColor="rgba(243,245,244,0.7)"
+              nodeColor={(n) => {
+                const role = 'role' in n.data ? n.data.role : undefined;
+                if (role === 'selected') return '#142026';
+                if (role === 'up') return '#3b5bdb';
+                if (role === 'down') return '#c2591a';
+                return n.type === 'job' ? '#0f766e' : '#9aa6ab';
+              }}
+              maskColor="rgba(241, 244, 246, 0.72)"
             />
           </ReactFlow>
           <div className="legend" aria-label="Legend">
@@ -841,7 +1044,7 @@ function Explorer() {
         </div>
 
         {selection && (
-          <aside className="panel">
+          <aside className="panel" aria-label="Details">
             <Details
               key={selectedId}
               selection={selection}
@@ -854,6 +1057,7 @@ function Explorer() {
               pinnedIds={pinned}
               onTogglePin={togglePin}
               onToggleIsolate={() => updateSearch((prev) => ({ isolate: !prev.isolate }))}
+              onSwitchMode={setMode}
               onSelect={focusNode}
               onClose={() => select(null)}
             />
@@ -875,23 +1079,40 @@ interface DetailsProps {
   pinnedIds: string[];
   onTogglePin: (id: string) => void;
   onToggleIsolate: () => void;
+  onSwitchMode: (mode: Mode) => void;
   onSelect: (id: string) => void;
   onClose: () => void;
 }
 
-function NodeLink({ node, onSelect }: { node: LineageNode | undefined; onSelect: (id: string) => void }) {
+function NodeLink({
+  node,
+  crud,
+  onSelect,
+}: {
+  node: LineageNode | undefined;
+  crud?: Crud | null;
+  onSelect: (id: string) => void;
+}) {
   if (!node) return null;
   return (
     <Button className="link" onClick={() => onSelect(node.id)} title={`${node.namespace}\n${node.name}`}>
-      {node.title && node.title !== node.name ? (
-        <>
-          <span>{node.title}</span>
-          <span className="mono muted small">{node.name}</span>
-        </>
-      ) : (
-        <span className="mono">{node.name}</span>
-      )}
-      <span className="muted small">{node.namespace}</span>
+      <span className="link-top">
+        <span className="link-title-wrap">
+          {node.type === 'job' ? (
+            <Workflow size={13} className="link-icon job" aria-hidden="true" />
+          ) : (
+            <Database size={13} className="link-icon dataset" aria-hidden="true" />
+          )}
+          {node.title && node.title !== node.name ? (
+            <span className="link-title">{node.title}</span>
+          ) : (
+            <span className="mono link-title">{node.name}</span>
+          )}
+        </span>
+        {crud && <span className={`crud-pill crud-${crud.toLowerCase()}`}>{CRUD_LABEL[crud]}</span>}
+      </span>
+      {node.title && node.title !== node.name && <span className="mono muted small link-sub">{node.name}</span>}
+      <span className="muted small link-sub">{node.namespace}</span>
     </Button>
   );
 }
@@ -905,6 +1126,7 @@ function PinnedPanel({
   onDirectionChange,
   onReveal,
   onUnpin,
+  onClearAll,
 }: {
   items: PinnedItem[];
   selectedId: string | null;
@@ -914,11 +1136,18 @@ function PinnedPanel({
   onDirectionChange: (direction: LineageDirection) => void;
   onReveal: (id: string) => void;
   onUnpin: (id: string) => void;
+  onClearAll: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(true);
   const [lastDegree, setLastDegree] = useState<LineageDegree>(degree === 'all' ? '1' : degree);
   const degreeLabelId = useId();
   const collapseLabel = collapsed ? 'Expand pinned card' : 'Collapse pinned card';
+  const filterSummary = [
+    degree !== 'all' ? `≤${degree} ${degree === '1' ? 'hop' : 'hops'}` : null,
+    direction !== 'all' ? direction : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   useEffect(() => {
     if (degree !== 'all') setLastDegree(degree);
@@ -937,10 +1166,21 @@ function PinnedPanel({
     >
       <div className="pinned-head">
         <span className="pinned-label">
-          <Pin size={13} aria-hidden="true" />
-          Pinned{items.length > 1 ? ` (${items.length})` : ''}
+          <Pin size={12} aria-hidden="true" />
+          Pinned
+          <span className="pinned-count">{items.length}</span>
+          {collapsed && filterSummary && <span className="pinned-scope-pill">{filterSummary}</span>}
         </span>
         <div className="pinned-head-actions">
+          {items.length > 1 && (
+            <Button
+              className="btn-text small"
+              onClick={onClearAll}
+              title="Unpin all items"
+            >
+              Clear
+            </Button>
+          )}
           <Button
             className="icon-btn"
             onClick={() => setCollapsed((prev) => !prev)}
@@ -948,7 +1188,7 @@ function PinnedPanel({
             aria-expanded={!collapsed}
             title={collapseLabel}
           >
-            {collapsed ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronUp size={16} aria-hidden="true" />}
+            {collapsed ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronUp size={15} aria-hidden="true" />}
           </Button>
         </div>
       </div>
@@ -966,9 +1206,14 @@ function PinnedPanel({
                       {field.type && <span className="mono muted small">{field.type}</span>}
                     </div>
                   )}
-                  <div className="pinned-name mono" title={field.name}>
+                  <button
+                    type="button"
+                    className="pinned-name-btn mono"
+                    onClick={() => onReveal(item.key)}
+                    title={`${dataset.name}.${field.name}`}
+                  >
                     {field.name}
-                  </div>
+                  </button>
                   {!collapsed && (
                     <div className="pinned-sub mono muted small" title={dataset.name}>
                       {dataset.title && dataset.title !== dataset.name
@@ -1012,9 +1257,14 @@ function PinnedPanel({
                     {node.archetype && <span className="archetype-badge static">{node.archetype}</span>}
                   </div>
                 )}
-                <div className="pinned-name mono" title={node.name}>
+                <button
+                  type="button"
+                  className="pinned-name-btn mono"
+                  onClick={() => onReveal(item.key)}
+                  title={node.name}
+                >
                   {title}
-                </div>
+                </button>
                 {!collapsed && node.title && node.title !== node.name && (
                   <div className="pinned-sub mono muted small">{node.name}</div>
                 )}
@@ -1112,6 +1362,7 @@ function PinnedPanel({
               ))}
             </ToggleGroup>
           </div>
+          <p className="pinned-hint">Ctrl/⌘-click any node or column to pin</p>
         </>
       )}
     </div>
@@ -1130,131 +1381,249 @@ function Details(props: DetailsProps) {
     pinnedIds,
     onTogglePin,
     onToggleIsolate,
+    onSwitchMode,
     onSelect,
     onClose,
   } = props;
+  const toast = Toast.useToastManager();
+  const [colFilter, setColFilter] = useState('');
   const isColumn = selection.kind === 'column';
   const kind = isColumn ? 'column' : selection.node.type;
   const heading = isColumn ? selection.field.name : selection.node.title ?? selection.node.name;
+  const copyTarget = isColumn ? `${selection.dataset.name}.${selection.field.name}` : selection.node.name;
   const unit = mode === 'column' ? ' columns' : '';
   const pinId = isColumn ? colKey(selection.dataset.id, selection.field.name) : selection.node.id;
   const isPinned = pinnedIds.includes(pinId);
   const pinLabel = isColumn ? 'column' : 'node';
 
+  const copyIdentifier = async () => {
+    try {
+      await navigator.clipboard.writeText(copyTarget);
+      toast.add({ type: 'success', title: 'Copied identifier', description: copyTarget });
+    } catch {
+      toast.add({ type: 'error', title: 'Copy failed', description: 'The clipboard is not available.' });
+    }
+  };
+
+  const viewOfEdges = !isColumn && selection.node.type === 'dataset'
+    ? graph.edges.filter((e) => e.target === selection.node.id && e.kind === 'view')
+    : [];
+  const viewEdges = !isColumn && selection.node.type === 'dataset'
+    ? graph.edges.filter((e) => e.source === selection.node.id && e.kind === 'view')
+    : [];
+  const filteredFields = useMemo(() => {
+    if (isColumn || selection.node.type !== 'dataset') return [];
+    const term = colFilter.trim().toLowerCase();
+    if (!term) return selection.node.fields;
+    return selection.node.fields.filter(
+      (f) =>
+        f.name.toLowerCase().includes(term) ||
+        (f.type ?? '').toLowerCase().includes(term) ||
+        (f.description ?? '').toLowerCase().includes(term),
+    );
+  }, [isColumn, selection, colFilter]);
+
   return (
     <div className="details">
       <div className="details-head">
-        <span className={`kind kind-${kind}`}>{kind}</span>
+        <div className="details-badges">
+          <span className={`kind kind-${kind}`}>{kind}</span>
+          {!isColumn && selection.node.archetype && (
+            <span className="archetype-badge static">{selection.node.archetype}</span>
+          )}
+        </div>
         <div className="details-head-actions">
           <Toggle
             className="btn small pin-toggle"
             pressed={isPinned}
             onPressedChange={() => onTogglePin(pinId)}
             aria-label={isPinned ? `Unpin ${pinLabel}` : `Pin ${pinLabel} to the viewport`}
-            title={isPinned ? `Unpin this ${pinLabel} from the viewport` : `Pin this ${pinLabel} to the viewport`}
+            title={isPinned ? `Unpin this ${pinLabel} (P)` : `Pin this ${pinLabel} to the viewport (P)`}
           >
-            <Pin size={15} aria-hidden="true" />
+            <Pin size={14} aria-hidden="true" />
           </Toggle>
-          {!isColumn && selection.node.archetype && (
-            <span className="archetype-badge static">{selection.node.archetype}</span>
-          )}
-          <Button className="icon-btn" onClick={onClose} aria-label="Close details" title="Close details">
-            <X size={17} aria-hidden="true" />
+          <Button className="icon-btn" onClick={onClose} aria-label="Close details (Esc)" title="Close details (Esc)">
+            <X size={16} aria-hidden="true" />
           </Button>
         </div>
       </div>
-      <h2 className="mono">
-        {heading}
-        {isColumn && selection.field.required && <RequiredMark />}
-      </h2>
+      <div className="details-title-row">
+        <h2 className="mono">
+          {heading}
+          {isColumn && selection.field.required && <RequiredMark />}
+        </h2>
+        <Button
+          className="icon-btn details-copy-name"
+          onClick={copyIdentifier}
+          aria-label={`Copy ${copyTarget}`}
+          title={`Copy "${copyTarget}"`}
+        >
+          <Copy size={13} aria-hidden="true" />
+        </Button>
+      </div>
       {isColumn ? (
-        <p className="muted">
+        <p className="details-subtitle muted">
           <Button className="link inline" onClick={() => onSelect(selection.dataset.id)}>
             <span className="mono">{selection.dataset.name}</span>
           </Button>
-          {selection.field.type && <span className="mono"> · {selection.field.type}</span>}
+          {selection.field.type && <span className="type-pill mono">{selection.field.type}</span>}
         </p>
       ) : (
         <>
-          <p className="mono muted">
+          <p className="details-subtitle mono muted">
             {selection.node.title && selection.node.title !== selection.node.name
               ? `${selection.node.name} · `
               : ''}
             {selection.node.namespace}
           </p>
-          {selection.node.description && <p>{selection.node.description}</p>}
+          {selection.node.description && <p className="details-desc">{selection.node.description}</p>}
         </>
       )}
-      {isColumn && selection.field.description && <p>{selection.field.description}</p>}
+      {isColumn && selection.field.description && <p className="details-desc">{selection.field.description}</p>}
 
       <dl className="stats">
-        <div>
+        <div className="stat-card stat-up">
           <dt>Upstream{unit}</dt>
           <dd>{upstreamCount}</dd>
         </div>
-        <div>
+        <div className="stat-card stat-down">
           <dt>Downstream{unit}</dt>
           <dd>{downstreamCount}</dd>
         </div>
       </dl>
 
-      <Button className={`btn wide${isolate ? ' on' : ''}`} onClick={onToggleIsolate}>
-        <ListFilter size={15} aria-hidden="true" />
-        {isolate ? 'Show the full graph' : 'Show only this lineage'}
-      </Button>
+      <div className="details-cta">
+        <Button
+          className={`btn wide${isolate ? ' on' : ''}`}
+          onClick={onToggleIsolate}
+          title={isolate ? 'Show the full graph (I)' : 'Show only connected nodes (I)'}
+        >
+          <ListFilter size={15} aria-hidden="true" />
+          {isolate ? 'Show the full graph' : 'Show only this lineage'}
+        </Button>
+        {!isColumn && selection.node.type === 'dataset' && mode === 'table' && selection.node.fields.length > 0 && (
+          <Button
+            className="btn wide subtle"
+            onClick={() => onSwitchMode('column')}
+            title="Inspect column-level lineage (2)"
+          >
+            <Columns3 size={15} aria-hidden="true" />
+            Explore {selection.node.fields.length} columns
+          </Button>
+        )}
+      </div>
 
       {isColumn ? (
         <ColumnDetails dataset={selection.dataset} field={selection.field} graph={graph} nodeById={nodeById} onSelect={onSelect} />
       ) : selection.node.type === 'job' ? (
         <>
-          <NodeList title="Reads" ids={graph.edges.filter((e) => e.target === selection.node.id && e.kind === 'io').map((e) => e.source)} nodeById={nodeById} onSelect={onSelect} />
-          <NodeList title="Writes" ids={graph.edges.filter((e) => e.source === selection.node.id && e.kind === 'io').map((e) => e.target)} nodeById={nodeById} onSelect={onSelect} />
+          <NodeList
+            title="Reads"
+            entries={graph.edges
+              .filter((e) => e.target === selection.node.id && e.kind === 'io')
+              .map((e) => ({ id: e.source, crud: null }))}
+            nodeById={nodeById}
+            onSelect={onSelect}
+          />
+          <NodeList
+            title="Writes"
+            entries={graph.edges
+              .filter((e) => e.source === selection.node.id && e.kind === 'io')
+              .map((e) => ({ id: e.target, crud: e.crud }))}
+            nodeById={nodeById}
+            onSelect={onSelect}
+          />
         </>
       ) : (
         <>
-          <NodeList title="Written by" ids={graph.edges.filter((e) => e.target === selection.node.id && e.kind === 'io').map((e) => e.source)} nodeById={nodeById} onSelect={onSelect} />
-          <NodeList title="View of" ids={graph.edges.filter((e) => e.target === selection.node.id && e.kind === 'view').map((e) => e.source)} nodeById={nodeById} onSelect={onSelect} />
-          <NodeList title="Read by" ids={graph.edges.filter((e) => e.source === selection.node.id && e.kind === 'io').map((e) => e.target)} nodeById={nodeById} onSelect={onSelect} />
-          <NodeList title="Views" ids={graph.edges.filter((e) => e.source === selection.node.id && e.kind === 'view').map((e) => e.target)} nodeById={nodeById} onSelect={onSelect} />
-          <section>
-            <div className="section-head">
-              <h3>Columns</h3>
-              <CopyButton
-                label="Columns"
-                table={{
-                  headers: ['Name', 'Type', 'Description'],
-                  rows: selection.node.fields.map((field) => [field.name, field.type ?? '', field.description ?? '']),
-                }}
-              />
-            </div>
+          <NodeList
+            title="Written by"
+            entries={graph.edges
+              .filter((e) => e.target === selection.node.id && e.kind === 'io')
+              .map((e) => ({ id: e.source, crud: e.crud }))}
+            nodeById={nodeById}
+            onSelect={onSelect}
+          />
+          {viewOfEdges.length > 0 && (
+            <NodeList
+              title="View of"
+              entries={viewOfEdges.map((e) => ({ id: e.source, crud: null }))}
+              nodeById={nodeById}
+              onSelect={onSelect}
+            />
+          )}
+          <NodeList
+            title="Read by"
+            entries={graph.edges
+              .filter((e) => e.source === selection.node.id && e.kind === 'io')
+              .map((e) => ({ id: e.target, crud: null }))}
+            nodeById={nodeById}
+            onSelect={onSelect}
+          />
+          {viewEdges.length > 0 && (
+            <NodeList
+              title="Views"
+              entries={viewEdges.map((e) => ({ id: e.target, crud: null }))}
+              nodeById={nodeById}
+              onSelect={onSelect}
+            />
+          )}
+          <Section
+            title="Columns"
+            count={selection.node.fields.length}
+            copy={{
+              headers: ['Name', 'Type', 'Description'],
+              rows: selection.node.fields.map((field) => [field.name, field.type ?? '', field.description ?? '']),
+            }}
+          >
+            {selection.node.fields.length > 5 && (
+              <div className="details-col-filter">
+                <Search size={13} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={colFilter}
+                  onChange={(e) => setColFilter(e.target.value)}
+                  placeholder="Filter columns…"
+                  aria-label="Filter columns"
+                />
+              </div>
+            )}
             {selection.node.fields.length === 0 ? (
-              <p className="muted">No column metadata.</p>
+              <p className="muted small">No column metadata.</p>
+            ) : filteredFields.length === 0 ? (
+              <p className="muted small">No matching columns.</p>
             ) : (
               <ul className="items">
-                {selection.node.fields.map((f) => (
+                {filteredFields.map((f) => (
                   <li key={f.name}>
                     {mode === 'column' ? (
                       <Button className="link" onClick={() => onSelect(colKey(selection.node.id, f.name))}>
-                        <span className="field-name-wrap">
-                          <span className="mono">{f.name}</span>
-                          {f.required && <RequiredMark />}
+                        <span className="item-row full">
+                          <span className="field-name-wrap">
+                            <span className="mono">{f.name}</span>
+                            {f.required && <RequiredMark />}
+                          </span>
+                          {f.type && <span className="type-pill mono">{f.type}</span>}
                         </span>
-                        {f.type && <span className="muted small mono">{f.type}</span>}
+                        {f.description && <span className="muted small field-desc">{f.description}</span>}
                       </Button>
                     ) : (
-                      <div className="item-row">
-                        <span className="field-name-wrap">
-                          <span className="mono">{f.name}</span>
-                          {f.required && <RequiredMark />}
-                        </span>
-                        {f.type && <span className="muted small mono">{f.type}</span>}
+                      <div className="field-item-static">
+                        <div className="item-row">
+                          <span className="field-name-wrap">
+                            <span className="mono">{f.name}</span>
+                            {f.required && <RequiredMark />}
+                          </span>
+                          {f.type && <span className="type-pill mono">{f.type}</span>}
+                        </div>
+                        {f.description && <div className="muted small field-desc">{f.description}</div>}
                       </div>
                     )}
                   </li>
                 ))}
               </ul>
             )}
-          </section>
+          </Section>
         </>
       )}
     </div>
@@ -1295,11 +1664,24 @@ function CopyButton({ label, table }: { label: string; table: TableData }) {
   );
 }
 
-function Section({ title, copy, children }: { title: string; copy?: TableData; children: ReactNode }) {
+function Section({
+  title,
+  count,
+  copy,
+  children,
+}: {
+  title: string;
+  count?: number;
+  copy?: TableData;
+  children: ReactNode;
+}) {
   return (
-    <section>
+    <section className="details-section">
       <div className="section-head">
-        <h3>{title}</h3>
+        <h3 className="section-title">
+          {title}
+          {count !== undefined && <span className="section-count">{count}</span>}
+        </h3>
         {copy && <CopyButton label={title} table={copy} />}
       </div>
       {children}
@@ -1307,21 +1689,33 @@ function Section({ title, copy, children }: { title: string; copy?: TableData; c
   );
 }
 
-function NodeList({ title, ids, nodeById, onSelect }: { title: string; ids: string[]; nodeById: Map<string, LineageNode>; onSelect: (id: string) => void }) {
-  const nodes = ids.map((id) => nodeById.get(id)).filter((node): node is LineageNode => node != null);
+function NodeList({
+  title,
+  entries,
+  nodeById,
+  onSelect,
+}: {
+  title: string;
+  entries: { id: string; crud: Crud | null }[];
+  nodeById: Map<string, LineageNode>;
+  onSelect: (id: string) => void;
+}) {
+  const resolved = entries
+    .map((entry) => ({ ...entry, node: nodeById.get(entry.id) }))
+    .filter((entry): entry is { id: string; crud: Crud | null; node: LineageNode } => entry.node != null);
   const table: TableData = {
     headers: ['Type', 'Name', 'Title', 'Namespace'],
-    rows: nodes.map((node) => [node.type, node.name, node.title ?? '', node.namespace]),
+    rows: resolved.map(({ node }) => [node.type, node.name, node.title ?? '', node.namespace]),
   };
   return (
-    <Section title={title} copy={table}>
-      {ids.length === 0 ? (
-        <p className="muted">None recorded.</p>
+    <Section title={title} count={resolved.length} copy={table}>
+      {resolved.length === 0 ? (
+        <p className="muted small">None recorded.</p>
       ) : (
         <ul className="items">
-          {ids.map((id) => (
-            <li key={id}>
-              <NodeLink node={nodeById.get(id)} onSelect={onSelect} />
+          {resolved.map(({ id, crud, node }) => (
+            <li key={`${id}-${crud ?? ''}`}>
+              <NodeLink node={node} crud={crud} onSelect={onSelect} />
             </li>
           ))}
         </ul>
@@ -1344,9 +1738,9 @@ function ColumnDetails({ dataset, field, graph, nodeById, onSelect }: { dataset:
       }),
     };
     return (
-      <Section title={title} copy={table}>
+      <Section title={title} count={edges.length} copy={table}>
         {edges.length === 0 ? (
-          <p className="muted">None recorded.</p>
+          <p className="muted small">None recorded.</p>
         ) : (
           <ul className="items">
             {edges.map((e) => {

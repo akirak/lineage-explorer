@@ -1,14 +1,14 @@
 import dagre from '@dagrejs/dagre';
 import type { XYPosition } from '@xyflow/react';
 
-export const NODE_W = 236;
-export const NODE_H = 58;
+export const NODE_W = 264;
+export const NODE_H = 62;
 
-export const TABLE_W = 260;
-export const TABLE_HEADER_H = 50;
-export const TABLE_ROW_H = 26;
+export const TABLE_W = 280;
+export const TABLE_HEADER_H = 54;
+export const TABLE_ROW_H = 28;
 
-export const tableHeight = (rows: number) => TABLE_HEADER_H + Math.max(rows, 1) * TABLE_ROW_H + 6;
+export const tableHeight = (rows: number) => TABLE_HEADER_H + Math.max(rows, 1) * TABLE_ROW_H + 8;
 
 type Size = { width: number; height: number };
 
@@ -18,7 +18,7 @@ export function layoutNodes<N extends { id: string }>(
   size: (n: N) => Size = () => ({ width: NODE_W, height: NODE_H }),
 ): (N & { position: XYPosition })[] {
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir: 'LR', nodesep: 26, ranksep: 96, marginx: 24, marginy: 24 });
+  g.setGraph({ rankdir: 'LR', nodesep: 28, ranksep: 104, marginx: 28, marginy: 28 });
   g.setDefaultEdgeLabel(() => ({}));
   nodes.forEach((n) => g.setNode(n.id, size(n)));
   edges.forEach((e) => {

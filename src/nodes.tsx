@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react';
+import { useEffect, useRef } from 'react';
+import { Handle, Position, useOptionsStore, type Node, type NodeProps } from '@xyflow/react';
 import { Database, Pin, Table2, Workflow } from 'lucide-react';
 import type { DatasetNode as DatasetData, JobNode as JobData } from '../shared/types.ts';
 
@@ -91,12 +91,27 @@ export function JobNode({ data }: NodeProps<JobFlowNode>) {
 
 /** A dataset drawn as a table with one row (and one pair of handles) per column. */
 export function TableNode({ id, data }: NodeProps<TableFlowNode>) {
-  const updateNodeInternals = useUpdateNodeInternals();
+  const updateNodeInternals = useOptionsStore((state) => state.updateNodeInternals);
+  const rootRef = useRef<HTMLDivElement>(null);
   const fieldsKey = data.fields.map((f) => f.name).join('\u0000');
-  useEffect(() => updateNodeInternals(id), [id, fieldsKey, updateNodeInternals]);
+  useEffect(() => {
+    // React Flow's useUpdateNodeInternals finds the wrapper with a CSS attribute
+    // selector, which throws for node ids containing quotes, backslashes, or
+    // control characters (lineage ids use \u0000 as their separator). Locate the
+    // wrapper directly from the node element instead.
+    const nodeElement = rootRef.current?.closest<HTMLDivElement>('.react-flow__node');
+    if (!nodeElement) return;
+    const frame = requestAnimationFrame(() =>
+      updateNodeInternals(new Map([[id, { id, nodeElement, force: true }]]), { triggerFitView: false }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [id, fieldsKey, updateNodeInternals]);
 
   return (
-    <div className={`table-node role-${data.role ?? 'none'}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}`}>
+    <div
+      ref={rootRef}
+      className={`table-node role-${data.role ?? 'none'}${data.dim ? ' dim' : ''}${data.pinned ? ' pinned' : ''}`}
+    >
       <div
         className={`table-head${archetypeClass(data.archetype)}`}
         title={nodeTooltip(data.title, data.name, data.namespace, data.description, data.archetype)}

@@ -7,6 +7,7 @@ import {
   MiniMap,
   MarkerType,
   Panel,
+  ViewportPortal,
   useReactFlow,
   type Edge,
   type Node,
@@ -23,7 +24,10 @@ import { Toast } from '@base-ui-components/react/toast';
 import {
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  Columns2,
   Columns3,
   Copy,
   Database,
@@ -50,7 +54,16 @@ import {
 } from './filters.ts';
 import { createFilterSet, updateFilterSet, useFilterSets } from './filterStore.ts';
 import { useGraph } from './useGraph.ts';
-import { adjacency, layoutNodes, tableHeight, traverse, NODE_W, NODE_H, TABLE_W } from './layout.ts';
+import {
+  NODE_W,
+  NODE_H,
+  TABLE_W,
+  adjacency,
+  layoutNamespaceColumns,
+  layoutNodes,
+  tableHeight,
+  traverse,
+} from './layout.ts';
 import { inHandle, nodeTypes, outHandle, type LineageFlowNode, type Role, type TableFlowNode } from './nodes.tsx';
 import NamespacePicker from './NamespacePicker.tsx';
 
@@ -193,7 +206,17 @@ function edgeStyle(
 
 function Explorer() {
   const { setCenter, fitView } = useReactFlow();
-  const { mode, degree, direction, selected, pinned, isolate, filterSet } = useSearch({
+  const {
+    mode,
+    degree,
+    direction,
+    selected,
+    pinned,
+    isolate,
+    filterSet,
+    layout,
+    columns: columnOrder,
+  } = useSearch({
     from: '/',
   });
   const navigate = useNavigate({ from: '/' });
@@ -525,21 +548,56 @@ function Explorer() {
     };
   }, [datasets, colLinks, filtering, visibleLineage, visibleDatasetIds]);
 
-  const positioned = useMemo<Node[]>(() => {
+  const layoutNamespaces = useMemo(() => {
+    const nodes = mode === 'table' ? tableVisible.nodes : columnVisible.datasets;
+    return [...new Set(nodes.map((n) => n.namespace))].sort((a, b) => a.localeCompare(b));
+  }, [mode, tableVisible.nodes, columnVisible.datasets]);
+  const orderedNamespaces = useMemo(() => {
+    const present = new Set(layoutNamespaces);
+    const kept = columnOrder.filter((namespace) => present.has(namespace));
+    const seen = new Set(kept);
+    return [...kept, ...layoutNamespaces.filter((namespace) => !seen.has(namespace))];
+  }, [columnOrder, layoutNamespaces]);
+
+  const columnLayout = useMemo(() => {
     if (mode === 'table') {
-      return layoutNodes(
-        tableVisible.nodes.map((n) => ({ id: n.id, type: n.type, data: { ...n } }) as LineageFlowNode),
-        tableVisible.edges,
+      const flowNodes = tableVisible.nodes.map(
+        (n) => ({ id: n.id, type: n.type, data: { ...n } }) as LineageFlowNode,
       );
+      if (layout === 'namespace') {
+        return layoutNamespaceColumns(
+          flowNodes,
+          (n) => (n.data as LineageNode).namespace,
+          undefined,
+          orderedNamespaces,
+        );
+      }
+      return { nodes: layoutNodes(flowNodes, tableVisible.edges), columns: [] };
     }
-    return layoutNodes(
-      columnVisible.datasets.map(
-        (d) => ({ id: d.id, type: 'table', data: { ...d, fieldRoles: {}, fieldPinned: {} } }) as TableFlowNode,
-      ),
-      datasetLinks,
-      (n) => ({ width: TABLE_W, height: tableHeight(n.data.fields.length) }),
+    const tableNodes = columnVisible.datasets.map(
+      (d) => ({ id: d.id, type: 'table', data: { ...d, fieldRoles: {}, fieldPinned: {} } }) as TableFlowNode,
     );
-  }, [mode, tableVisible, columnVisible, datasetLinks]);
+    const size = (n: TableFlowNode) => ({ width: TABLE_W, height: tableHeight(n.data.fields.length) });
+    if (layout === 'namespace') {
+      return layoutNamespaceColumns(tableNodes, (n) => n.data.namespace, size, orderedNamespaces);
+    }
+    return { nodes: layoutNodes(tableNodes, datasetLinks, size), columns: [] };
+  }, [mode, layout, tableVisible, columnVisible, datasetLinks, orderedNamespaces]);
+  const positioned = columnLayout.nodes;
+  const namespaceColumns = columnLayout.columns;
+
+  const swapColumns = useCallback(
+    (index: number, delta: -1 | 1) => {
+      const target = index + delta;
+      if (index < 0 || target < 0 || index >= orderedNamespaces.length || target >= orderedNamespaces.length) return;
+      const next = [...orderedNamespaces];
+      [next[index], next[target]] = [next[target], next[index]];
+      updateSearch({ columns: next });
+    },
+    [orderedNamespaces, updateSearch],
+  );
+
+  const namespaceOrderKey = layout === 'namespace' ? orderedNamespaces.join('\u0001') : '';
 
   const centerOn = useCallback(
     (id: string) => {
@@ -565,7 +623,7 @@ function Explorer() {
   const prevFitKey = useRef('');
   useEffect(() => {
     if (positioned.length === 0) return;
-    const key = `${mode}:${isolating ? selectedId ?? '' : ''}:${pinnedLineage ? `${degree}:${direction}:${pinned.join(',')}` : ''}`;
+    const key = `${mode}:${layout}:${namespaceOrderKey}:${isolating ? selectedId ?? '' : ''}:${pinnedLineage ? `${degree}:${direction}:${pinned.join(',')}` : ''}`;
     if (prevFitKey.current === key) return;
     const isInitial = prevFitKey.current === '';
     prevFitKey.current = key;
@@ -574,7 +632,7 @@ function Explorer() {
       fitView({ padding: 0.18, duration: isInitial ? 200 : 320 });
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [positioned.length, mode, isolating, selectedId, pinnedLineage, degree, direction, pinned, fitView]);
+  }, [positioned.length, mode, layout, namespaceOrderKey, isolating, selectedId, pinnedLineage, degree, direction, pinned, fitView]);
   const rfNodes = useMemo<Node[]>(
     () =>
       positioned.map((n) => {
@@ -814,6 +872,18 @@ function Explorer() {
             Column
           </Toggle>
         </ToggleGroup>
+        <Toggle
+          className="toolbar-toggle"
+          pressed={layout === 'namespace'}
+          onPressedChange={(pressed) =>
+            updateSearch({ layout: pressed ? 'namespace' : 'auto' })
+          }
+          aria-label="Arrange nodes in namespace columns"
+          title="Arrange the nodes in each namespace on a single column"
+        >
+          <Columns2 size={14} aria-hidden="true" />
+          Namespace columns
+        </Toggle>
         <div className="search" ref={searchBoxRef}>
           <Search size={14} className="search-icon" aria-hidden="true" />
           <Toolbar.Input
@@ -992,6 +1062,54 @@ function Explorer() {
           >
             <Background gap={22} size={1.25} color="#cbd4d7" />
             <Controls showInteractive={false} showFitView={false} position="bottom-left" />
+            {layout === 'namespace' && namespaceColumns.length > 0 && (
+              <ViewportPortal>
+                {namespaceColumns.map((column, index) => (
+                  <div
+                    key={column.namespace}
+                    className="ns-column-head nopan"
+                    style={{
+                      transform: `translate(${column.x}px, ${column.y}px)`,
+                      width: column.width,
+                    }}
+                  >
+                    <span className="ns-column-title mono" title={column.namespace}>
+                      {column.namespace}
+                    </span>
+                    <div className="ns-column-swap">
+                      <button
+                        type="button"
+                        className="ns-swap nopan"
+                        disabled={index === 0}
+                        onClick={() => swapColumns(index, -1)}
+                        aria-label={`Swap ${column.namespace} column left`}
+                        title={
+                          index > 0
+                            ? `Swap with ${namespaceColumns[index - 1].namespace}`
+                            : 'Leftmost column'
+                        }
+                      >
+                        <ChevronLeft size={13} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ns-swap nopan"
+                        disabled={index === namespaceColumns.length - 1}
+                        onClick={() => swapColumns(index, 1)}
+                        aria-label={`Swap ${column.namespace} column right`}
+                        title={
+                          index < namespaceColumns.length - 1
+                            ? `Swap with ${namespaceColumns[index + 1].namespace}`
+                            : 'Rightmost column'
+                        }
+                      >
+                        <ChevronRight size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </ViewportPortal>
+            )}
             {pinnedItems.length > 0 && (
               <Panel position="top-left" className="pinned-panel">
                 <PinnedPanel

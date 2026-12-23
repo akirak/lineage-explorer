@@ -50,6 +50,7 @@ When `pnpm dev` starts, the `rebuild-db` Vite plugin:
 ### Graph View (`/`)
 
 - **Table vs. Column Mode**: Use the graph toolbar to switch between **Table lineage** (jobs and datasets) and **Column lineage** (datasets rendered as tables with edges connecting individual columns).
+- **Namespace Columns**: Toggle **Namespace columns** in the toolbar to arrange each namespace's nodes in a single vertical column. Column headers carry left/right buttons that swap that namespace column with its neighbor; the arrangement is kept in the URL.
 - **Highlighting Lineage**: Click a job, dataset, or column to highlight its **upstream** dependencies in blue and **downstream** dependents in copper.
   - In **Table mode**, database views are drawn as dashed `dataset -> dataset` edges (with no job in between). Job output edges with CRUD metadata are colored green (`C` – Create), amber (`U` – Update), or red (`D` – Delete).
   - In **Column mode**, solid edges represent `DIRECT` transformations (identity, expressions, aggregations) and dashed edges represent `INDIRECT` transformations (joins, filters, groupings).
@@ -87,6 +88,8 @@ All view state is synchronized with the URL (default values are omitted for clea
 | `direction` | `all` \| `upstream` \| `downstream` | `all` | Restrict lineage around the pinned items by direction |
 | `isolate` | `true` \| `false` | `false` | Hide nodes outside the selected item's lineage; column mode keeps all columns of each visible dataset |
 | `filterSet` | saved filter set ID | `""` | ID of the local filter set that supplies the namespaces and filters |
+| `layout` | `auto` \| `namespace` | `auto` | Lay out the graph automatically or as one vertical column per namespace |
+| `columns` | JSON array of namespace names | `[]` | Left-to-right namespace column order used by the namespace layout |
 
 #### Nodes Table (`/nodes`)
 

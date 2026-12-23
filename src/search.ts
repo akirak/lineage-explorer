@@ -2,6 +2,9 @@ import type { SearchSchemaInput } from '@tanstack/react-router';
 
 export type Mode = 'table' | 'column';
 
+/** Graph layout: the default dagre flow or one vertical column per namespace. */
+export type GraphLayout = 'auto' | 'namespace';
+
 /** Maximum lineage depth shown around the pinned nodes; 'all' disables the limit. */
 export type LineageDegree = 'all' | '1' | '2' | '3' | '4';
 
@@ -22,6 +25,10 @@ export type ExplorerSearch = {
   isolate: boolean;
   /** ID of the locally saved filter set that supplies the namespaces and filters. */
   filterSet: string;
+  /** Graph layout mode; namespace layout stacks each namespace's nodes vertically. */
+  layout: GraphLayout;
+  /** Namespace column order for the namespace layout; empty means alphabetical. */
+  columns: string[];
 };
 
 /** Navigation may omit any field; defaults fill the gaps. */
@@ -35,13 +42,14 @@ export const defaultSearch: ExplorerSearch = {
   pinned: [],
   isolate: false,
   filterSet: '',
+  layout: 'auto',
+  columns: [],
 };
 
-function parsePinned(search: ExplorerSearchInput): string[] {
-  const raw = search.pinned;
+function parseStringList(raw: unknown): string[] {
   const values = Array.isArray(raw) ? raw : raw != null ? [raw] : [];
-  // Older links stored a single node id as a plain string, so accept both forms.
-  return [...new Set(values.filter((id): id is string => typeof id === 'string' && id !== ''))];
+  // Older links stored a single value as a plain string, so accept both forms.
+  return [...new Set(values.filter((value): value is string => typeof value === 'string' && value !== ''))];
 }
 
 export function parseSearch(search: ExplorerSearchInput): ExplorerSearch {
@@ -52,9 +60,11 @@ export function parseSearch(search: ExplorerSearchInput): ExplorerSearch {
     degree: degree === '1' || degree === '2' || degree === '3' || degree === '4' ? degree : 'all',
     direction: direction === 'upstream' || direction === 'downstream' ? direction : 'all',
     selected: typeof search.selected === 'string' ? search.selected : '',
-    pinned: parsePinned(search),
+    pinned: parseStringList(search.pinned),
     isolate: search.isolate === true || String(search.isolate) === 'true',
     filterSet: typeof search.filterSet === 'string' ? search.filterSet : '',
+    layout: search.layout === 'namespace' ? 'namespace' : 'auto',
+    columns: parseStringList(search.columns),
   };
 }
 

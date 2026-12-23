@@ -31,6 +31,79 @@ export function layoutNodes<N extends { id: string }>(
   });
 }
 
+/** One vertical column in the namespace-column layout. */
+export type NamespaceColumn = {
+  namespace: string;
+  x: number;
+  y: number;
+  width: number;
+};
+
+/** Gap between namespace columns and nodes in the namespace-column layout. */
+export const NAMESPACE_COL_GAP = 104;
+export const NAMESPACE_NODE_GAP = 28;
+export const NAMESPACE_MARGIN = 28;
+/** Vertical space reserved above each column's nodes for its header controls. */
+export const NAMESPACE_HEADER_H = 44;
+
+/**
+ * Arrange every node of a namespace in a single vertical column. Columns are
+ * laid out left to right in `order`; namespaces missing from `order` follow in
+ * alphabetical order. Nodes keep their input order within each column.
+ */
+export function layoutNamespaceColumns<N extends { id: string }>(
+  nodes: N[],
+  namespaceOf: (node: N) => string,
+  size: (n: N) => Size = () => ({ width: NODE_W, height: NODE_H }),
+  order: string[] = [],
+): { nodes: (N & { position: XYPosition })[]; columns: NamespaceColumn[] } {
+  const groups = new Map<string, N[]>();
+  for (const node of nodes) {
+    const namespace = namespaceOf(node);
+    const group = groups.get(namespace);
+    if (group) group.push(node);
+    else groups.set(namespace, [node]);
+  }
+
+  const seen = new Set<string>();
+  const namespaces: string[] = [];
+  for (const namespace of order) {
+    if (groups.has(namespace) && !seen.has(namespace)) {
+      seen.add(namespace);
+      namespaces.push(namespace);
+    }
+  }
+  for (const namespace of [...groups.keys()].sort((a, b) => a.localeCompare(b))) {
+    if (!seen.has(namespace)) namespaces.push(namespace);
+  }
+
+  const positions = new Map<string, XYPosition>();
+  const columns: NamespaceColumn[] = [];
+  let x = NAMESPACE_MARGIN;
+  for (const namespace of namespaces) {
+    const members = groups.get(namespace)!;
+    const sizes = members.map(size);
+    const width = Math.max(...sizes.map((s) => s.width));
+    const top = NAMESPACE_MARGIN + NAMESPACE_HEADER_H;
+    let y = top;
+    members.forEach((member, index) => {
+      const memberSize = sizes[index];
+      positions.set(member.id, { x: x + (width - memberSize.width) / 2, y });
+      y += memberSize.height + NAMESPACE_NODE_GAP;
+    });
+    columns.push({ namespace, x, y: NAMESPACE_MARGIN, width });
+    x += width + NAMESPACE_COL_GAP;
+  }
+
+  return {
+    nodes: nodes.map((node) => ({
+      ...node,
+      position: positions.get(node.id) ?? { x: 0, y: 0 },
+    })),
+    columns,
+  };
+}
+
 export function traverse(
   startIds: Iterable<string>,
   adjacency: Map<string, string[]>,
